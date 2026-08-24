@@ -175,12 +175,12 @@ void WelcomePageWidget::onHomepageClicked()
 
 void WelcomePageWidget::onLearnAboutTeamClicked()
 {
-    QDesktopServices::openUrl(QUrl(QStringLiteral("https://userbase.kde.org/KDevelop")));
+    QDesktopServices::openUrl(QUrl(QStringLiteral("https://www.rrsemi.com/")));
 }
 
 void WelcomePageWidget::onJoinTeamClicked()
 {
-    QDesktopServices::openUrl(QUrl(QStringLiteral("https://kdevelop.org/contribute-kdevelop")));
+    QDesktopServices::openUrl(QUrl(QStringLiteral("https://www.rrsemi.com/")));
 }
 
 void WelcomePageWidget::onHandbookClicked()

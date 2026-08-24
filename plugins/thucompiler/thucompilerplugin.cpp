@@ -39,6 +39,7 @@
 #include <QProcessEnvironment>
 #include <QPushButton>
 #include <QRadioButton>
+#include <QSpinBox>
 #include <QStackedWidget>
 #include <QStandardPaths>
 #include <QStyle>
@@ -47,6 +48,7 @@
 #include <QToolButton>
 #include <QVBoxLayout>
 
+#include <limits>
 #include <utility>
 
 class ThuCompilerPlugin;
@@ -124,8 +126,8 @@ public:
         , m_statusLabel(new QLabel(this))
         , m_optionStack(new QStackedWidget(this))
         , m_optCombo(new QComboBox(this))
-        , m_fftPotCombo(new QComboBox(this))
-        , m_ifftPotCombo(new QComboBox(this))
+        , m_fftPotSpin(new QSpinBox(this))
+        , m_ifftPotSpin(new QSpinBox(this))
         , m_outputDirEdit(new QPlainTextEdit(this))
         , m_compilerRootLabel(new QLabel(this))
         , m_compileButton(new QPushButton(QStringLiteral("开始编译"), this))
@@ -183,7 +185,8 @@ protected:
     void changeEvent(QEvent* event) override
     {
         QWidget::changeEvent(event);
-        if (event->type() == QEvent::ApplicationPaletteChange || event->type() == QEvent::PaletteChange) {
+        if (!m_applyingThemeStyleSheet
+            && (event->type() == QEvent::ApplicationPaletteChange || event->type() == QEvent::PaletteChange)) {
             scheduleThemeStyleSheetUpdate();
         }
     }
@@ -338,8 +341,8 @@ private:
                 "QListWidget::item:selected { background: #264f78; color: #ffffff; }"
                 "QListWidget::item:hover { background: #2a2d2e; }"
                 "QPlainTextEdit { background: #1e1e1e; color: #d4d4d4; selection-background-color: #264f78; selection-color: #ffffff; border: 1px solid #3c3c3c; border-radius: 6px; }"
-                "QComboBox { background: #3c3c3c; color: #cccccc; border: 1px solid #555555; border-radius: 4px; padding: 4px 8px; }"
-                "QComboBox:hover { border-color: #6b6b6b; }"
+                "QComboBox, QSpinBox { background: #3c3c3c; color: #cccccc; border: 1px solid #555555; border-radius: 4px; padding: 4px 8px; }"
+                "QComboBox:hover, QSpinBox:hover { border-color: #6b6b6b; }"
                 "QComboBox QAbstractItemView { background: #252526; color: #d4d4d4; selection-background-color: #264f78; selection-color: #ffffff; border: 1px solid #3c3c3c; }"));
             m_applyingThemeStyleSheet = false;
             return;
@@ -371,20 +374,21 @@ private:
 
         m_themeStyleSheetUpdatePending = true;
         QTimer::singleShot(0, this, [this] {
-            m_themeStyleSheetUpdatePending = false;
             applyThemeStyleSheet();
+            m_themeStyleSheetUpdatePending = false;
         });
     }
 
     void setupOptionPages()
     {
-        auto makePotPage = [this](QComboBox* combo, const QString& labelText) {
+        auto makePotPage = [this](QSpinBox* spinBox, const QString& labelText) {
             auto* page = new QWidget(this);
             auto* layout = new QVBoxLayout(page);
-            combo->addItem(QStringLiteral("1024"), QStringLiteral("1024"));
-            combo->addItem(QStringLiteral("65536"), QStringLiteral("65536"));
+            spinBox->setRange(1, std::numeric_limits<int>::max());
+            spinBox->setValue(1024);
+            spinBox->setKeyboardTracking(false);
             layout->addWidget(new QLabel(labelText, page));
-            layout->addWidget(combo);
+            layout->addWidget(spinBox);
             layout->addStretch();
             return page;
         };
@@ -404,8 +408,8 @@ private:
         thcLayout->addWidget(showDetails);
         thcLayout->addStretch();
 
-        m_optionStack->addWidget(makePotPage(m_fftPotCombo, QStringLiteral("FFT pot_num")));
-        m_optionStack->addWidget(makePotPage(m_ifftPotCombo, QStringLiteral("IFFT pot_num")));
+        m_optionStack->addWidget(makePotPage(m_fftPotSpin, QStringLiteral("FFT pot_num")));
+        m_optionStack->addWidget(makePotPage(m_ifftPotSpin, QStringLiteral("IFFT pot_num")));
         m_optionStack->addWidget(thcPage);
     }
 
@@ -426,6 +430,8 @@ private:
         m_outputDirectory = config.readEntry("OutputDirectory", QDir(defaultProjectDirectory()).filePath(QStringLiteral("thu-compiler-output")));
         m_outputDirEdit->setPlainText(QDir::toNativeSeparators(m_outputDirectory));
         m_optCombo->setCurrentIndex(config.readEntry("OptimizationIndex", 0));
+        m_fftPotSpin->setValue(config.readEntry("FftPotNum", 1024));
+        m_ifftPotSpin->setValue(config.readEntry("IfftPotNum", 1024));
     }
 
     void writeSettings() const
@@ -434,6 +440,8 @@ private:
         config.writeEntry("CompilerRoot", m_compilerRoot);
         config.writeEntry("OutputDirectory", normalizedOutputDirectory());
         config.writeEntry("OptimizationIndex", m_optCombo->currentIndex());
+        config.writeEntry("FftPotNum", m_fftPotSpin->value());
+        config.writeEntry("IfftPotNum", m_ifftPotSpin->value());
         config.sync();
     }
 
@@ -611,9 +619,9 @@ private Q_SLOTS:
         m_expectedReportPaths.clear();
         QStringList args;
         if (m_mode == CompileMode::Fft) {
-            args = {QStringLiteral("/c"), QStringLiteral("call"), compileBatPath(), QStringLiteral("-FFT"), m_fftPotCombo->currentData().toString()};
+            args = {QStringLiteral("/c"), QStringLiteral("call"), compileBatPath(), QStringLiteral("-FFT"), QString::number(m_fftPotSpin->value())};
         } else if (m_mode == CompileMode::Ifft) {
-            args = {QStringLiteral("/c"), QStringLiteral("call"), compileBatPath(), QStringLiteral("-IFFT"), m_ifftPotCombo->currentData().toString()};
+            args = {QStringLiteral("/c"), QStringLiteral("call"), compileBatPath(), QStringLiteral("-IFFT"), QString::number(m_ifftPotSpin->value())};
         } else {
             QStringList files;
             for (int i = 0; i < m_fileList->count(); ++i) {
@@ -856,8 +864,8 @@ private:
     QLabel* const m_statusLabel;
     QStackedWidget* const m_optionStack;
     QComboBox* const m_optCombo;
-    QComboBox* const m_fftPotCombo;
-    QComboBox* const m_ifftPotCombo;
+    QSpinBox* const m_fftPotSpin;
+    QSpinBox* const m_ifftPotSpin;
     QPlainTextEdit* const m_outputDirEdit;
     QLabel* const m_compilerRootLabel;
     QPushButton* const m_compileButton;

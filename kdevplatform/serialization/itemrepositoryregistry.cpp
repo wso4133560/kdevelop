@@ -77,7 +77,7 @@ bool shouldClear(const QString& path)
                                       i18nc("tty action", "Clear cache"),
                                       i18nc("@title", "Session Crashed"),
                                       i18n("The crash may be caused by a corruption of cached data.\n\n"
-                                           "Press Clear if you want KDevelop to clear the cache, otherwise press Continue if you are sure the crash has another origin."),
+                                           "Press Clear if you want RRISE to clear the cache, otherwise press Continue if you are sure the crash has another origin."),
                                       i18nc("@action:button", "Clear Cache"),
                                       i18nc("@action:button", "Continue"));
             if (userAnswer) {

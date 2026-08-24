@@ -25,13 +25,45 @@ private:
     }
 
 private Q_SLOTS:
-    void expandsForAndEmits64Tracks()
+    void expandsForExponentAndEmits64Tracks()
     {
         const auto model = analyze(QStringLiteral("\\PeTop{0}{0}{0}{0}{0}{0}{\\For{3}{\\Add{0}{0}{0}{0}}}"));
         QCOMPARE(model.tracks.size(), 64);
-        QCOMPARE(model.eventCount, 4);
-        QCOMPARE(model.tracks.first().cycles, 4);
-        QCOMPARE(model.tracks.first().events.at(3).start, 3);
+        QCOMPARE(model.eventCount, 8);
+        QCOMPARE(model.tracks.first().cycles, 8);
+        QCOMPARE(model.tracks.first().events.at(7).start, 7);
+        QCOMPARE(model.tracks.first().events.at(7).loop, QStringLiteral("For 8/8"));
+    }
+
+    void rejectsNonPositiveForExponent_data()
+    {
+        QTest::addColumn<QString>("exponent");
+        QTest::newRow("zero") << QStringLiteral("0");
+        QTest::newRow("negative") << QStringLiteral("-1");
+    }
+
+    void rejectsNonPositiveForExponent()
+    {
+        QFETCH(QString, exponent);
+        const QString source = QStringLiteral("\\PeaTop{0}{\\PeTop{0}{0}{0}{0}{0}{0}{\\For{%1}{\\Add{0}{0}{0}{0}}}}")
+                                   .arg(exponent);
+        PeTimeline::Model model;
+        PeTimeline::Options options;
+        QString error;
+        QVERIFY(!PeTimeline::Analyzer::analyze(source, QStringLiteral("test.tex"), options, &model, &error));
+        QVERIFY2(error.contains(QStringLiteral("positive integer")), qPrintable(error));
+    }
+
+    void limitsNestedForExpansion()
+    {
+        const QString source = QStringLiteral(
+            "\\PeaTop{0}{\\PeTop{0}{0}{0}{0}{0}{0}{\\For{1}{\\For{2}{\\Add{0}{0}{0}{0}}}}}");
+        PeTimeline::Model model;
+        PeTimeline::Options options;
+        options.maxEvents = 5;
+        QString error;
+        QVERIFY(!PeTimeline::Analyzer::analyze(source, QStringLiteral("test.tex"), options, &model, &error));
+        QVERIFY2(error.contains(QStringLiteral("limit 5 exceeded")), qPrintable(error));
     }
 
     void compilerFirstWaitSetsRepeat()
@@ -76,13 +108,16 @@ private Q_SLOTS:
         const QByteArray json = PeTimeline::Analyzer::toJson(model);
         QVERIFY(json.contains("\"tracks\""));
         QVERIFY(json.contains("\"MCCA\""));
+        QVERIFY(json.contains("For{N}=2^N executions"));
     }
 
-    void analyzesExternalFixtureWhenRequested()
+    void analyzesTimelineFixture()
     {
-        const QString path = qEnvironmentVariable("PE_TIMELINE_REAL_TEX");
-        if (path.isEmpty())
-            QSKIP("PE_TIMELINE_REAL_TEX is not set");
+        QString path = qEnvironmentVariable("PE_TIMELINE_REAL_TEX");
+        const bool usingBundledFixture = path.isEmpty();
+        if (usingBundledFixture)
+            path = QFINDTESTDATA("data/timeline_fixture.tex");
+        QVERIFY2(!path.isEmpty(), "bundled timeline fixture was not found");
         QFile file(path);
         QVERIFY2(file.open(QIODevice::ReadOnly), qPrintable(file.errorString()));
         PeTimeline::Model model;
@@ -92,7 +127,13 @@ private Q_SLOTS:
                  qPrintable(error));
         QCOMPARE(model.tracks.size(), 64);
         QVERIFY(model.eventCount > 0);
-        qInfo().noquote() << QStringLiteral("real fixture: cycles=%1 events=%2 conflicts=%3 advisories=%4")
+        if (usingBundledFixture) {
+            QCOMPARE(model.tracks.at(0).cycles, 8);
+            QCOMPARE(model.tracks.at(0).events.size(), 8);
+            QCOMPARE(model.tracks.at(1).cycles, 4);
+            QCOMPARE(model.eventCount, 11);
+        }
+        qInfo().noquote() << QStringLiteral("timeline fixture: cycles=%1 events=%2 conflicts=%3 advisories=%4")
                                  .arg(model.maxCycle)
                                  .arg(model.eventCount)
                                  .arg(model.conflictCount)

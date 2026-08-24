@@ -428,11 +428,11 @@ parsed in simplified mode, increasing the efficiency by gathering less informati
       <item row="0" column="1">
        <widget class="QComboBox" name="kcfg_precompiledPreambleStorage">
         <property name="toolTip">
-         <string>&lt;p&gt;Precompiled preambles remain in the temporary directory after KDevelop crashes and are deleted only when the same session is started again.&lt;br&gt;
-When the preambles are stored in memory, they are guaranteed to disappear on exit even if KDevelop crashes.&lt;br&gt;
+         <string>&lt;p&gt;Precompiled preambles remain in the temporary directory after RRISE crashes and are deleted only when the same session is started again.&lt;br&gt;
+When the preambles are stored in memory, they are guaranteed to disappear on exit even if RRISE crashes.&lt;br&gt;
 Choosing the Session Temporary Directory storage makes sense on systems where RAM is limited and the temporary directory does not use tmpfs, because the preamble files can occupy gigabytes of space.&lt;br&gt;
-Changing this option takes effect after restarting KDevelop.&lt;br&gt;
-This option has effect only if KDevelop has been built against Clang version 17 or later.
+Changing this option takes effect after restarting RRISE.&lt;br&gt;
+This option has effect only if RRISE has been built against Clang version 17 or later.
 &lt;/p&gt;</string>
         </property>
         <item>

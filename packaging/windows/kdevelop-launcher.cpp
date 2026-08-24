@@ -73,9 +73,86 @@ static void appendEnv(const wchar_t *name, const std::wstring &suffix)
     }
 }
 
+static bool envEnabled(const wchar_t *name)
+{
+    const auto value = getEnv(name);
+    return value == L"1" || value == L"true" || value == L"TRUE" || value == L"yes" || value == L"YES";
+}
+
+static bool queryWindowsVersion(OSVERSIONINFOW &version)
+{
+    using RtlGetVersionFunction = LONG(WINAPI *)(OSVERSIONINFOW *);
+
+    const auto ntdll = GetModuleHandleW(L"ntdll.dll");
+    if (!ntdll) {
+        return false;
+    }
+
+    const auto rtlGetVersion = reinterpret_cast<RtlGetVersionFunction>(GetProcAddress(ntdll, "RtlGetVersion"));
+    if (!rtlGetVersion) {
+        return false;
+    }
+
+    version = {};
+    version.dwOSVersionInfoSize = sizeof(version);
+    return rtlGetVersion(&version) == 0;
+}
+
+static void writeLauncherLog(const std::wstring &root,
+                             const std::wstring &launcherLocalAppData,
+                             const OSVERSIONINFOW &version,
+                             bool versionAvailable,
+                             bool win7SafeMode,
+                             bool optionalPluginsDisabled)
+{
+    auto localAppData = launcherLocalAppData;
+    if (localAppData.empty()) {
+        localAppData = getEnv(L"TEMP");
+    }
+    if (localAppData.empty()) {
+        return;
+    }
+
+    const auto rriseDir = localAppData + L"\\RRISE";
+    const auto logDir = rriseDir + L"\\logs";
+    CreateDirectoryW(rriseDir.c_str(), nullptr);
+    CreateDirectoryW(logDir.c_str(), nullptr);
+
+    std::wstring contents = L"LauncherRoot=" + root + L"\r\n";
+    if (versionAvailable) {
+        contents += L"WindowsVersion=" + std::to_wstring(version.dwMajorVersion) + L"."
+            + std::to_wstring(version.dwMinorVersion) + L"." + std::to_wstring(version.dwBuildNumber) + L"\r\n";
+    } else {
+        contents += L"WindowsVersion=unknown\r\n";
+    }
+    contents += std::wstring(L"Win7SafeMode=") + (win7SafeMode ? L"1\r\n" : L"0\r\n");
+    contents += std::wstring(L"OptionalPluginsDisabled=") + (optionalPluginsDisabled ? L"1\r\n" : L"0\r\n");
+    contents += L"QT_QPA_PLATFORM=" + getEnv(L"QT_QPA_PLATFORM") + L"\r\n";
+    contents += L"QT_STYLE_OVERRIDE=" + getEnv(L"QT_STYLE_OVERRIDE") + L"\r\n";
+    contents += L"QT_OPENGL=" + getEnv(L"QT_OPENGL") + L"\r\n";
+    contents += L"KDEV_DISABLE_PLUGINS=" + getEnv(L"KDEV_DISABLE_PLUGINS") + L"\r\n";
+    contents += L"LOCALAPPDATA=" + getEnv(L"LOCALAPPDATA") + L"\r\n";
+    contents += std::wstring(L"ProcessPriority=") + (win7SafeMode ? L"below-normal\r\n" : L"normal\r\n");
+
+    const auto logPath = logDir + L"\\launcher.log";
+    const auto file = CreateFileW(logPath.c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE) {
+        return;
+    }
+
+    const int utf8Size = WideCharToMultiByte(CP_UTF8, 0, contents.c_str(), static_cast<int>(contents.size()), nullptr, 0, nullptr, nullptr);
+    if (utf8Size > 0) {
+        std::string utf8(static_cast<size_t>(utf8Size), '\0');
+        WideCharToMultiByte(CP_UTF8, 0, contents.c_str(), static_cast<int>(contents.size()), utf8.data(), utf8Size, nullptr, nullptr);
+        DWORD written = 0;
+        WriteFile(file, utf8.data(), static_cast<DWORD>(utf8.size()), &written, nullptr);
+    }
+    CloseHandle(file);
+}
+
 static int showError(const std::wstring &message)
 {
-    MessageBoxW(nullptr, message.c_str(), L"KDevelop Launcher", MB_ICONERROR | MB_OK);
+    MessageBoxW(nullptr, message.c_str(), L"RRISE Launcher", MB_ICONERROR | MB_OK);
     return 1;
 }
 
@@ -92,6 +169,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
     const std::wstring toolkitRoot = root + L"\\riscv_toolkit";
     const std::wstring thuCompilerRoot = root + L"\\thu-compiler";
     const std::wstring kdevelopExe = binDir + L"\\kdevelop.exe";
+    const std::wstring launcherLocalAppData = getEnv(L"LOCALAPPDATA");
 
     if (GetFileAttributesW(kdevelopExe.c_str()) == INVALID_FILE_ATTRIBUTES) {
         return showError(L"Cannot find " + kdevelopExe);
@@ -108,6 +186,29 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
     SetEnvironmentVariableW(L"QT_QUICK_CONTROLS_STYLE_PATH",
                             (binDir + L"\\qml\\QtQuick\\Controls.2;" + root + L"\\lib\\qml\\QtQuick\\Controls.2").c_str());
 
+    OSVERSIONINFOW windowsVersion{};
+    const bool versionAvailable = queryWindowsVersion(windowsVersion);
+    const bool isWindows7 = versionAvailable && windowsVersion.dwMajorVersion == 6 && windowsVersion.dwMinorVersion == 1;
+    const bool win7SafeMode = envEnabled(L"RRISE_FORCE_WIN7_SAFE_MODE")
+        || (isWindows7 && !envEnabled(L"RRISE_WIN7_FULL_UI"));
+    const bool disableOptionalPlugins = win7SafeMode && envEnabled(L"RRISE_WIN7_DISABLE_OPTIONAL_PLUGINS");
+    if (win7SafeMode) {
+        // Select conservative Qt rendering before KDevelop creates any GUI
+        // objects. This avoids Win7 graphics-driver freezes in Qt Quick.
+        SetEnvironmentVariableW(L"QT_QPA_PLATFORM", L"windows");
+        SetEnvironmentVariableW(L"QT_STYLE_OVERRIDE", L"windows");
+        SetEnvironmentVariableW(L"QT_OPENGL", L"software");
+        SetEnvironmentVariableW(L"QT_QUICK_BACKEND", L"software");
+        SetEnvironmentVariableW(L"QSG_RENDER_LOOP", L"basic");
+        SetEnvironmentVariableW(L"RRISE_WIN7_SAFE_MODE", L"1");
+        if (disableOptionalPlugins) {
+            // Keep an emergency escape hatch for diagnosing a plugin that is
+            // incompatible with a particular Win7 graphics/Qt combination.
+            appendEnv(L"KDEV_DISABLE_PLUGINS", L"kdevthucompiler;kdevserialmonitor;KDevWelcomePage;kdevclangsupport");
+        }
+    }
+    writeLauncherLog(root, launcherLocalAppData, windowsVersion, versionAvailable, win7SafeMode, disableOptionalPlugins);
+
     int argc = 0;
     LPWSTR *argv = CommandLineToArgvW(GetCommandLineW(), &argc);
     if (!argv) {
@@ -115,6 +216,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
     }
 
     std::wstring commandLine = quoteArg(kdevelopExe);
+    // Forward all user arguments unchanged; the launcher only supplies the
+    // compatibility environment and must remain transparent to project paths.
     for (int i = 1; i < argc; ++i) {
         commandLine += L" ";
         commandLine += quoteArg(argv[i]);
@@ -128,12 +231,13 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
     std::vector<wchar_t> mutableCommand(commandLine.begin(), commandLine.end());
     mutableCommand.push_back(L'\0');
 
+    const DWORD creationFlags = win7SafeMode ? BELOW_NORMAL_PRIORITY_CLASS : 0;
     if (!CreateProcessW(kdevelopExe.c_str(),
                         mutableCommand.data(),
                         nullptr,
                         nullptr,
                         FALSE,
-                        0,
+                        creationFlags,
                         nullptr,
                         root.c_str(),
                         &startupInfo,

@@ -12,15 +12,17 @@ ifndef RRISE_TOOLKIT_ROOT
 $(error RRISE_TOOLKIT_ROOT is not set; build through Makefile or utilities/kdevelop/build_csky_target.cmd)
 endif
 
-SUPPORT_ROOT := $(RRISE_TOOLKIT_ROOT)/verify/ck803_sample
-IFFT_SUPPORT_ROOT := $(RRISE_TOOLKIT_ROOT)/verify/ifft_project
+HELLOWORLD_SUPPORT_ROOT := $(RRISE_TOOLKIT_ROOT)/verify/helloworld
+SUPPORT_ROOT := $(HELLOWORLD_SUPPORT_ROOT)/platform/ck803
+RPU_SUPPORT_ROOT := $(HELLOWORLD_SUPPORT_ROOT)/platform/rpu
 
-CC := riscv-elfabiv2-gcc
-AS := riscv-elfabiv2-gcc
-AR := riscv-elfabiv2-ar
-OBJDUMP := riscv-elfabiv2-objdump
-OBJCOPY := riscv-elfabiv2-objcopy
-SIZE := riscv-elfabiv2-size
+RRISE_TOOL_PREFIX ?= riscv-elfabiv2
+CC := $(RRISE_TOOL_PREFIX)-gcc
+AS := $(RRISE_TOOL_PREFIX)-gcc
+AR := $(RRISE_TOOL_PREFIX)-ar
+OBJDUMP := $(RRISE_TOOL_PREFIX)-objdump
+OBJCOPY := $(RRISE_TOOL_PREFIX)-objcopy
+SIZE := $(RRISE_TOOL_PREFIX)-size
 CHECKSUM := crc32
 
 CFLAGS := -mcpu=e803 -O0 -g -ffunction-sections -fdata-sections
@@ -32,8 +34,8 @@ INCLUDES := -I. -Iinclude -Ilnk -Isrc \
 	-I"$(SUPPORT_ROOT)/csi_driver/include" \
 	-I"$(SUPPORT_ROOT)/csi_driver/smartl/include" \
 	-I"$(SUPPORT_ROOT)/libs/include" \
-	-I"$(IFFT_SUPPORT_ROOT)/include"
-LIBPATHS := -L"$(IFFT_SUPPORT_ROOT)"
+	-I"$(RPU_SUPPORT_ROOT)/include"
+LIBPATHS := -L"$(HELLOWORLD_SUPPORT_ROOT)/lib"
 LIBS := -lth01A
 
 OBJECTS := \

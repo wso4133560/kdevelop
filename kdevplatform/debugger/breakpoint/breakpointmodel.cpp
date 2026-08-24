@@ -18,6 +18,7 @@
 
 #include <KLocalizedString>
 #include <KTextEditor/Document>
+#include <KTextEditor/View>
 
 #include "../interfaces/icore.h"
 #include "../interfaces/idebugcontroller.h"
@@ -128,7 +129,23 @@ void BreakpointModel::textDocumentCreated(KDevelop::IDocument* doc)
     if (textDocument->url().isEmpty()) {
         textDocument->setEditableMarks(MarkType::Bookmark);
     } else {
-        textDocument->setEditableMarks(MarkType::Bookmark | BreakpointMark);
+        // The Win7 Qt compatibility build can occasionally skip KTextEditor's
+        // markClicked callback when the icon border is painted with the native
+        // Windows style. Keeping BreakpointMark as the only editable mark lets
+        // KTextEditor apply its built-in single-mark toggle as a fallback; the
+        // custom markClicked handler still handles the normal path, and the
+        // bookmark remains available through the context menu.
+        const bool win7SafeMode = qEnvironmentVariableIntValue("RRISE_WIN7_SAFE_MODE") > 0;
+        textDocument->setEditableMarks(win7SafeMode ? BreakpointMark : MarkType::Bookmark | BreakpointMark);
+
+        if (win7SafeMode) {
+            // A persisted KTextEditor view setting can hide the only area where
+            // breakpoint marks are painted. Keep it enabled for source views.
+            for (auto* const view : textDocument->views()) {
+                textViewCreated(textDocument, view);
+            }
+            connect(textDocument, &KTextEditor::Document::viewCreated, this, &BreakpointModel::textViewCreated);
+        }
 
         // Set up breakpoints *before* connecting to the document's signals.
         setupDocumentBreakpoints(*textDocument);
@@ -418,6 +435,15 @@ void BreakpointModel::markContextMenuRequested(KTextEditor::Document* document, 
     handled = true;
 }
 
+void BreakpointModel::textViewCreated(KTextEditor::Document* document, KTextEditor::View* view)
+{
+    if (qEnvironmentVariableIntValue("RRISE_WIN7_SAFE_MODE") <= 0 || !document || document->url().isEmpty() || !view) {
+        return;
+    }
+
+    view->setConfigValue(QStringLiteral("icon-bar"), true);
+}
+
 void BreakpointModel::markClicked(KTextEditor::Document* document, Mark mark, bool& handled)
 {
     if (!(document->editableMarks() & BreakpointMark) || document->url().isEmpty()) {
@@ -631,9 +657,11 @@ static constexpr int breakpointMarkPixmapSize = 32;
 static QPixmap makeBreakpointPixmap(QIcon::Mode mode)
 {
     const QSize size(breakpointMarkPixmapSize, breakpointMarkPixmapSize);
-    QPixmap pixmap = QIcon::fromTheme(QStringLiteral("breakpoint")).pixmap(size, mode, QIcon::Off);
-    if (!pixmap.isNull()) {
-        return pixmap;
+    if (qEnvironmentVariableIntValue("RRISE_WIN7_SAFE_MODE") <= 0) {
+        QPixmap pixmap = QIcon::fromTheme(QStringLiteral("breakpoint")).pixmap(size, mode, QIcon::Off);
+        if (!pixmap.isNull()) {
+            return pixmap;
+        }
     }
 
     QPixmap fallback(size);
@@ -656,7 +684,7 @@ static QPixmap makeBreakpointPixmap(QIcon::Mode mode)
     painter.setRenderHint(QPainter::Antialiasing);
     painter.setPen(QPen(borderColor, 2));
     painter.setBrush(fillColor);
-    painter.drawEllipse(QRectF(6, 6, 20, 20));
+    painter.drawEllipse(QRectF(3, 3, 26, 26));
     return fallback;
 }
 
@@ -765,7 +793,8 @@ void BreakpointModel::documentSaved(KDevelop::IDocument* doc)
     // We forbid adding breakpoints to an untitled/unsaved document by not enabling its breakpoint actions.
     // This document might have been untitled before the saving, so enable its breakpoint actions now.
     Q_ASSERT(!textDocument->url().isEmpty());
-    textDocument->setEditableMarks(MarkType::Bookmark | BreakpointMark);
+    const bool win7SafeMode = qEnvironmentVariableIntValue("RRISE_WIN7_SAFE_MODE") > 0;
+    textDocument->setEditableMarks(win7SafeMode ? BreakpointMark : MarkType::Bookmark | BreakpointMark);
 
     // save breakpoints in the given document.
     for (Breakpoint* breakpoint : std::as_const(d->breakpoints)) {

@@ -359,7 +359,7 @@ void MIDebugger::processErrored(QProcess::ProcessError error)
             i18n("<b>Debugger crashed.</b>"
                  "<p>The debugger process '%1' crashed.<br>"
                  "Because of that the debug session has to be ended.<br>"
-                 "Try to reproduce the crash without KDevelop and report a bug.<br>",
+                 "Try to reproduce the crash without RRISE and report a bug.<br>",
                  m_debuggerExecutable),
             i18nc("@title:window", "Debugger Crashed"));
 

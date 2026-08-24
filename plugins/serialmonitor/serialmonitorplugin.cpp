@@ -20,6 +20,7 @@
 #include <QEvent>
 #include <QFile>
 #include <QFileDialog>
+#include <QFutureWatcher>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QList>
@@ -35,8 +36,11 @@
 #include <QTextCursor>
 #include <QTimer>
 #include <QVBoxLayout>
+#include <QtConcurrentRun>
 
+#include <cwchar>
 #include <memory>
+#include <vector>
 
 #include <qt_windows.h>
 #include <setupapi.h>
@@ -203,6 +207,7 @@ public:
         , m_saveLogButton(new QPushButton(i18nc("@action:button", "Save Log..."), this))
         , m_statusLabel(new QLabel(this))
         , m_output(new QPlainTextEdit(this))
+        , m_portRefreshWatcher(new QFutureWatcher<QList<SerialPortInfo>>(this))
     {
         setObjectName(QStringLiteral("serialMonitorView"));
         applyThemeStyleSheet();
@@ -238,10 +243,10 @@ public:
         connect(m_closeButton, &QPushButton::clicked, this, &SerialMonitorView::closePort);
         connect(m_clearButton, &QPushButton::clicked, this, &SerialMonitorView::clearOutput);
         connect(m_saveLogButton, &QPushButton::clicked, this, &SerialMonitorView::chooseLogDirectory);
+        connect(m_portRefreshWatcher, &QFutureWatcherBase::finished, this, &SerialMonitorView::portsRefreshFinished);
 
         s_views.push_back(this);
         readSettings();
-        refreshPorts();
         syncFromSharedState();
     }
 
@@ -255,7 +260,8 @@ protected:
     void changeEvent(QEvent* event) override
     {
         QWidget::changeEvent(event);
-        if (event->type() == QEvent::ApplicationPaletteChange || event->type() == QEvent::PaletteChange) {
+        if (!m_themeStyleSheetApplying
+            && (event->type() == QEvent::ApplicationPaletteChange || event->type() == QEvent::PaletteChange)) {
             scheduleThemeStyleSheetUpdate();
         }
     }
@@ -283,26 +289,41 @@ public:
 private Q_SLOTS:
     void refreshPorts()
     {
-        const QString previousPort = currentPortName();
-        m_portCombo->clear();
+        if (m_portRefreshWatcher->isRunning()) {
+            return;
+        }
 
-        const QList<SerialPortInfo> ports = availablePorts();
+        m_portBeforeRefresh = currentPortName();
+        m_portRefreshWatcher->setFuture(QtConcurrent::run([] {
+            return availablePorts();
+        }));
+        setStatus(i18n("Scanning serial ports..."));
+        updateUi(s_portOpen || s_opening);
+    }
+
+    void portsRefreshFinished()
+    {
+        const QList<SerialPortInfo> ports = m_portRefreshWatcher->result();
+        m_portCombo->clear();
         for (const SerialPortInfo& port : ports) {
             m_portCombo->addItem(port.displayName, port.portName);
         }
 
-        if (!previousPort.isEmpty()) {
-            const int index = findPortIndex(previousPort);
+        if (!m_portBeforeRefresh.isEmpty()) {
+            const int index = findPortIndex(m_portBeforeRefresh);
             if (index >= 0) {
                 m_portCombo->setCurrentIndex(index);
             } else {
-                m_portCombo->setEditText(previousPort);
+                m_portCombo->setEditText(m_portBeforeRefresh);
             }
         } else if (m_portCombo->count() > 0) {
             m_portCombo->setCurrentIndex(0);
         }
 
-        setStatus(i18np("Found %1 port.", "Found %1 ports.", ports.size()));
+        if (!s_portOpen && !s_opening) {
+            setStatus(i18np("Found %1 port.", "Found %1 ports.", ports.size()));
+        }
+        updateUi(s_portOpen || s_opening);
     }
 
     void openPort()
@@ -575,8 +596,8 @@ private:
 
         m_themeStyleSheetUpdatePending = true;
         QTimer::singleShot(0, this, [this] {
-            m_themeStyleSheetUpdatePending = false;
             applyThemeStyleSheet();
+            m_themeStyleSheetUpdatePending = false;
         });
     }
 
@@ -588,11 +609,28 @@ private:
             knownPorts.insert(port.portName.toUpper());
         }
 
-        wchar_t target[512] = {};
-        for (int i = 1; i <= 256; ++i) {
-            const QString port = QStringLiteral("COM%1").arg(i);
-            if (!knownPorts.contains(port.toUpper())
-                && QueryDosDeviceW(reinterpret_cast<LPCWSTR>(port.utf16()), target, std::size(target)) != 0) {
+        std::vector<wchar_t> deviceNames(32768);
+        DWORD deviceNamesLength = 0;
+        while (deviceNames.size() <= 1024 * 1024) {
+            deviceNamesLength = QueryDosDeviceW(nullptr, deviceNames.data(), static_cast<DWORD>(deviceNames.size()));
+            if (deviceNamesLength != 0 || GetLastError() != ERROR_INSUFFICIENT_BUFFER) {
+                break;
+            }
+            deviceNames.resize(deviceNames.size() * 2);
+        }
+
+        if (deviceNamesLength == 0) {
+            return ports;
+        }
+
+        for (const wchar_t* name = deviceNames.data(); *name != L'\0'; name += std::wcslen(name) + 1) {
+            const QString port = QString::fromWCharArray(name).toUpper();
+            bool portNumberValid = false;
+            if (!port.startsWith(QStringLiteral("COM"), Qt::CaseInsensitive) || port.size() <= 3) {
+                continue;
+            }
+            port.sliced(3).toInt(&portNumberValid);
+            if (portNumberValid && !knownPorts.contains(port)) {
                 ports.push_back({port, port});
             }
         }
@@ -622,7 +660,7 @@ private:
             if (displayName.isEmpty()) {
                 displayName = portName;
             } else if (!displayName.contains(portName, Qt::CaseInsensitive)) {
-                displayName = i18n("%1 (%2)", displayName, portName);
+                displayName = QStringLiteral("%1 (%2)").arg(displayName, portName);
             }
 
             ports.push_back({portName.toUpper(), displayName});
@@ -814,7 +852,7 @@ private:
     {
         m_portCombo->setEnabled(!open);
         m_baudCombo->setEnabled(!open);
-        m_refreshButton->setEnabled(!open);
+        m_refreshButton->setEnabled(!open && !m_portRefreshWatcher->isRunning());
         m_openButton->setEnabled(!open);
         m_closeButton->setEnabled(open);
     }
@@ -867,6 +905,8 @@ private:
     QPushButton* const m_saveLogButton;
     QLabel* const m_statusLabel;
     QPlainTextEdit* const m_output;
+    QFutureWatcher<QList<SerialPortInfo>>* const m_portRefreshWatcher;
+    QString m_portBeforeRefresh;
     bool m_themeStyleSheetUpdatePending = false;
     bool m_themeStyleSheetApplying = false;
 
@@ -911,6 +951,23 @@ public:
         QTimer::singleShot(500, this, createSerialView);
         QTimer::singleShot(2000, this, createSerialView);
         QTimer::singleShot(5000, this, createSerialView);
+
+        connect(core()->debugController(), &KDevelop::IDebugController::currentSessionChanged, this,
+                [this, toolViewName](KDevelop::IDebugSession* session, KDevelop::IDebugSession*) {
+                    if (!session) {
+                        return;
+                    }
+
+                    // DebugController switches areas after emitting currentSessionChanged().
+                    // Defer creation until the Debug area is active, then make the serial panel visible there.
+                    QTimer::singleShot(0, this, [this, toolViewName] {
+                        if (!core()->debugController()->currentSession()) {
+                            return;
+                        }
+                        core()->uiController()->findToolView(
+                            toolViewName, m_factory, KDevelop::IUiController::CreateAndRaise);
+                    });
+                });
     }
 
     void unload() override

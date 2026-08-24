@@ -12,7 +12,7 @@ if errorlevel 1 exit /b 1
 
 set "MAKEFILE=%PROJECT_DIR%\%TARGET_NAME%.mk"
 set "RT_ENTRY_TEMPLATE=%PROJECT_DIR%\__rt_entry.S.template"
-if not exist "%RT_ENTRY_TEMPLATE%" set "RT_ENTRY_TEMPLATE=%APPDATA%\C-Sky\ck803_toolkit_extract\verify\ifft_project\__rt_entry.S.template"
+if not exist "%RT_ENTRY_TEMPLATE%" set "RT_ENTRY_TEMPLATE=%RRISE_TOOLKIT_ROOT%\verify\helloworld\__rt_entry.S"
 
 if not exist "%MAKEFILE%" (
     echo ERROR: makefile not found: %MAKEFILE%

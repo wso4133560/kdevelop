@@ -63,20 +63,20 @@ msgstr "需要帮助？"
 #. i18n: ectx: property (text), widget (KUrlLabel, homepageLinkLabel)
 #: welcomepageview.ui:94
 #, kde-format
-msgid "KDevelop.org"
-msgstr "KDevelop.org"
+msgid "RRISE"
+msgstr "RRISE"
 
 #. i18n: ectx: property (text), widget (KUrlLabel, learnAboutLinkLabel)
 #: welcomepageview.ui:104
 #, kde-format
-msgid "Learn about KDevelop"
-msgstr "学习 KDevelop"
+msgid "Learn about RRISE"
+msgstr "了解 RRISE"
 
 #. i18n: ectx: property (text), widget (KUrlLabel, joinTeamLinkLabel)
 #: welcomepageview.ui:114
 #, kde-format
-msgid "Join KDevelop's team!"
-msgstr "加入 KDevelop 团队！"
+msgid "RRISE Support"
+msgstr "RRISE 支持"
 
 #. i18n: ectx: property (text), widget (KUrlLabel, handbookLinkLabel)
 #: welcomepageview.ui:124
@@ -118,13 +118,13 @@ msgstr "会话"
 #: welcomepageview.ui:290
 #, kde-format
 msgid ""
-"<h3>Welcome to KDevelop!</h3>\n"
+"<h3>Welcome to RRISE!</h3>\n"
 "<p>You can start working on a project by opening an existing or creating a "
 "new one via the above buttons.</p>\n"
-"<p>If you need help, please check out the <a href=\"https://userbase.kde.org/"
-"KDevelop\">User Manual.</a></p>"
+"<p>If you need help, please check out the <a href=\"https://www.rrsemi.com/\">"
+"User Manual.</a></p>"
 msgstr ""
-"<h3>欢迎使用 KDevelop！</h3>\n"
+"<h3>欢迎使用 RRISE！</h3>\n"
 "<p>您可以打开现有的工程或通过上面的按钮创建一个新工程来开始工作。</p>\n"
-"<p>如果您需要帮助, 请查阅<a href=\"https://userbase.kde.org/KDevelop\">用户手"
+"<p>如果您需要帮助, 请查阅<a href=\"https://www.rrsemi.com/\">用户手"
 "册</a>。</p>"

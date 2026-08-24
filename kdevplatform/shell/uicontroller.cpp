@@ -47,7 +47,6 @@
 #include "settings/templateconfig.h"
 #include "settings/analyzerspreferences.h"
 #include "settings/documentationpreferences.h"
-#include "settings/runtimespreferences.h"
 
 #include <algorithm>
 
@@ -558,7 +557,6 @@ void UiController::showSettingsDialog()
     auto languageConfigPage = new LanguagePreferences(&cfgDlg);
     auto analyzersPreferences = new AnalyzersPreferences(&cfgDlg);
     auto documentationPreferences = new DocumentationPreferences(&cfgDlg);
-    auto runtimesPreferences = new RuntimesPreferences(&cfgDlg);
     auto templateConfig = new TemplateConfig(&cfgDlg);
 
     const auto configPages = QVector<KDevelop::ConfigPage*> {
@@ -570,7 +568,6 @@ void UiController::showSettingsDialog()
         templateConfig,
         documentationPreferences,
         analyzersPreferences,
-        runtimesPreferences,
         languageConfigPage,
         editorConfigPage
     };
@@ -592,7 +589,8 @@ void UiController::showSettingsDialog()
             } else if (page->configPageType() == ConfigPage::AnalyzerConfigPage) {
                 cfgDlg.appendSubConfigPage(analyzersPreferences, page);
             } else if (page->configPageType() == ConfigPage::RuntimeConfigPage) {
-                cfgDlg.appendSubConfigPage(runtimesPreferences, page);
+                // RRISE does not expose generic runtime configuration pages.
+                delete page;
             } else if (page->configPageType() == ConfigPage::DocumentationConfigPage) {
                 cfgDlg.appendSubConfigPage(documentationPreferences, page);
             } else {

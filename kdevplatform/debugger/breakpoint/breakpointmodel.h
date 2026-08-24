@@ -24,6 +24,7 @@ class TestBreakpointModel;
 
 namespace KTextEditor {
 class Cursor;
+class View;
 }
 
 namespace KDevelop
@@ -150,6 +151,7 @@ private Q_SLOTS:
     void markChanged(KTextEditor::Document* document, KTextEditor::Mark mark,
                      KTextEditor::Document::MarkChangeAction action);
     void textDocumentCreated(KDevelop::IDocument*);
+    void textViewCreated(KTextEditor::Document* document, KTextEditor::View* view);
     void documentUrlChanged(KDevelop::IDocument* document, const QUrl& previousUrl);
     void aboutToReload();
     void aboutToInvalidateMovingInterfaceContent(KTextEditor::Document* document);

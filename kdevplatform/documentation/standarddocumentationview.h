@@ -21,7 +21,7 @@ namespace KDevelop
 class StandardDocumentationViewPrivate;
 
 /**
- * A standard documentation view, based on QtWebEngine
+ * A standard documentation view.
  */
 class KDEVPLATFORMDOCUMENTATION_EXPORT StandardDocumentationView : public QWidget
 {
@@ -46,8 +46,8 @@ public:
     void setDocumentation(const IDocumentation::Ptr& doc);
 
     // NOTE: prefer overriding CSS by embedding a <style> element into HTML code directly instead of calling
-    //       setOverrideCss*(). These functions, in case of Qt WebEngine, inject CSS code via JavaScript, which
-    //       causes reloading and flickering of large pages. See for example kdevmanpage's class StyleSheetFixer.
+    //       setOverrideCss*(). The WebEngine backend injects CSS code via JavaScript, which causes reloading and
+    //       flickering of large pages. See for example kdevmanpage's class StyleSheetFixer.
 
     /**
      * Specifies the location of a user stylesheet to load with every web page

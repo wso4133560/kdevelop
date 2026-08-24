@@ -6,16 +6,27 @@ param(
     [string]$RiscvToolkitDir = "",
     [string]$ThuCompilerDir = "",
     [string]$ThuCompilerMingwRuntimeDir = "",
+    [string]$QtRuntimeOverrideDir = "",
+    [string]$QtDeclarativeOverrideDir = "",
+    [string]$QtMultimediaOverrideDir = "",
     [string]$OutputRoot = "D:\tmp\kdevelop-native-installer",
     [string]$InstallerName = "RRISE-Setup.exe",
     [switch]$SkipWindeployQt,
     [switch]$SkipLauncherBuild,
+    [switch]$SkipSystemQtKf6Overrides,
+    [switch]$Win7Compatible,
     [switch]$SkipNsis,
     [switch]$ValidateOnly
 )
 
 $ErrorActionPreference = "Stop"
 $OutputRoot = [IO.Path]::GetFullPath($OutputRoot)
+if ($Win7Compatible) {
+    # The normal Qt/KF6 files come from the build host. Win7 packages must
+    # replace them with the separately validated compatibility runtime and
+    # must not reintroduce the system-KF6 override path.
+    $SkipSystemQtKf6Overrides = $true
+}
 
 function Require-Path([string]$Path, [string]$Description) {
     if (-not (Test-Path -LiteralPath $Path)) {
@@ -49,6 +60,8 @@ function Import-VisualStudioEnvironment {
 }
 
 function Remove-DirectoryInside([string]$Directory, [string]$ExpectedParent) {
+    # Packaging cleanup is restricted to the output root. This prevents a
+    # malformed staging path from turning a recursive delete into data loss.
     $fullDirectory = [IO.Path]::GetFullPath($Directory)
     $fullParent = [IO.Path]::GetFullPath($ExpectedParent)
     if (-not $fullDirectory.StartsWith($fullParent, [StringComparison]::OrdinalIgnoreCase)) {
@@ -75,6 +88,32 @@ function Copy-CraftRuntimeDlls([string]$SourceBin, [string]$DestBin) {
         $target = Join-Path $DestBin $name
         if (-not (Test-Path -LiteralPath $target)) {
             Copy-Item -LiteralPath $_.FullName -Destination $target
+        }
+    }
+}
+
+function Copy-KioRuntime([string]$CraftRoot, [string]$PayloadRoot) {
+    $workerSource = Join-Path $CraftRoot "bin\kioworker.exe"
+    $kioPluginSource = Join-Path $CraftRoot "plugins\kf6\kio"
+    Require-Path $workerSource "KIO worker executable"
+    Require-Path (Join-Path $kioPluginSource "kio_file.dll") "KIO local-file worker plugin"
+
+    $payloadBin = Join-Path $PayloadRoot "bin"
+    Copy-Item -LiteralPath $workerSource -Destination (Join-Path $payloadBin "kioworker.exe") -Force
+
+    foreach ($pluginGroup in @("kio", "kio_dnd", "urifilters")) {
+        $sourceDir = Join-Path $CraftRoot ("plugins\kf6\{0}" -f $pluginGroup)
+        if (-not (Test-Path -LiteralPath $sourceDir)) {
+            if ($pluginGroup -eq "kio") {
+                throw "Required KIO plugin directory not found: $sourceDir"
+            }
+            continue
+        }
+
+        $destinationDir = Join-Path $PayloadRoot ("lib\plugins\kf6\{0}" -f $pluginGroup)
+        New-Item -ItemType Directory -Force -Path $destinationDir | Out-Null
+        Get-ChildItem -LiteralPath $sourceDir -Filter "*.dll" -File | ForEach-Object {
+            Copy-Item -LiteralPath $_.FullName -Destination (Join-Path $destinationDir $_.Name) -Force
         }
     }
 }
@@ -120,6 +159,62 @@ function Copy-QtRuntimeDlls([string]$QtBin, [string]$DestBin) {
             Copy-Item -LiteralPath $source -Destination (Join-Path $DestBin $dll) -Force
         } else {
             Write-Warning "Optional Qt runtime DLL not found: $source"
+        }
+    }
+}
+
+function Copy-ReleaseDlls([string]$SourceBin, [string]$DestBin, [string]$Pattern = "*.dll") {
+    # A trailing 'd' identifies a debug DLL. Do not ship it beside a release
+    # executable: the debug/release CRT mismatch can surface as startup errors.
+    Require-Path $SourceBin "Runtime override bin directory"
+    New-Item -ItemType Directory -Force -Path $DestBin | Out-Null
+
+    Get-ChildItem -LiteralPath $SourceBin -Filter $Pattern -File | ForEach-Object {
+        $baseName = $_.BaseName
+        $releasePeer = ""
+        if ($baseName.EndsWith("d", [StringComparison]::Ordinal)) {
+            $releasePeer = Join-Path $SourceBin ($baseName.Substring(0, $baseName.Length - 1) + $_.Extension)
+        }
+        if ($releasePeer -and (Test-Path -LiteralPath $releasePeer)) {
+            return
+        }
+
+        Copy-Item -LiteralPath $_.FullName -Destination (Join-Path $DestBin $_.Name) -Force
+    }
+}
+
+function Copy-QtModuleOverride([string]$ModuleRoot, [string]$DestBin, [switch]$IncludeQml) {
+    $sourceBin = Join-Path $ModuleRoot "bin"
+    Copy-ReleaseDlls $sourceBin $DestBin "Qt6*.dll"
+
+    if ($IncludeQml) {
+        $sourceQml = Join-Path $ModuleRoot "qml"
+        Require-Path $sourceQml "Qt module QML directory"
+        $destQml = Join-Path $DestBin "qml"
+        New-Item -ItemType Directory -Force -Path $destQml | Out-Null
+        Copy-Item -Path (Join-Path $sourceQml "*") -Destination $destQml -Recurse -Force
+    }
+}
+
+function Remove-Win7IncompatibleOptionalRuntime([string]$PayloadRoot) {
+    # These optional files depend on APIs newer than Windows 7. Qt may load
+    # them opportunistically, so removing them is safer than leaving an
+    # incompatible plugin in the discovery path.
+    $relativePaths = @(
+        "bin\dxcompiler.dll",
+        "bin\dxil.dll",
+        "bin\gettextlib-0-22-3.dll",
+        "bin\gettextsrc-0-22-3.dll",
+        "bin\vccorlib140.dll",
+        "bin\texttospeech\qtexttospeech_winrt.dll",
+        "bin\platforms\qdirect2d.dll",
+        "bin\styles\qmodernwindowsstyle.dll"
+    )
+
+    foreach ($relativePath in $relativePaths) {
+        $path = Join-Path $PayloadRoot $relativePath
+        if (Test-Path -LiteralPath $path) {
+            Remove-Item -LiteralPath $path -Force
         }
     }
 }
@@ -171,11 +266,15 @@ function Update-ThuCompilerScripts([string]$ThuCompilerRoot) {
     Require-Path $compileBat "THU compiler compile.bat"
 
     $content = Get-Content -LiteralPath $compileBat -Raw
+    $compilerPathPattern = 'set "compiler_path=[^"]*"'
+    if ([regex]::Matches($content, $compilerPathPattern).Count -ne 1) {
+        throw "Unsupported THU compiler compile.bat: expected one compiler_path assignment."
+    }
     $replacement = @'
 set "compiler_path=%~dp0"
 for %%I in ("%compiler_path%.") do set "compiler_path=%%~fI"
 '@
-    $content = [regex]::Replace($content, 'set "compiler_path=[^"]*"', $replacement, 1)
+    $content = [regex]::Replace($content, $compilerPathPattern, $replacement, 1)
     $localSourceReplacement = @'
             set "local_source=__rrise_thu_%%~na%%~xa"
             copy /y "%%a" "!local_source!" > nul
@@ -226,6 +325,22 @@ if exist "ConfigPack.h" (
         'if exist "ConfigPack\.h" \(\s*ren ConfigPack\.h\s+"!result_config!"\s*\)',
         $configPackReplacement
     )
+    $fftConfigPackReplacement = @'
+            if exist "ConfigPack.h" (
+                ren ConfigPack.h "!result_config!"
+            ) else (
+                echo ERROR: "ConfigPack.h" is not generated!
+                exit /b 1
+            )
+'@
+    $content = [regex]::Replace(
+        $content,
+        '(?m)^ {12}ren ConfigPack\.h\s+"!result_config!"\s*$',
+        $fftConfigPackReplacement
+    )
+    if ($content -match '[A-Za-z]:\\.*thu-compiler') {
+        throw "THU compiler compile.bat still contains an absolute compiler path after rewriting."
+    }
     Set-Content -LiteralPath $compileBat -Value $content -NoNewline -Encoding ASCII
 }
 
@@ -422,6 +537,7 @@ function Copy-Kf6ZhCnTranslations([string]$CraftRoot, [string]$PayloadRoot) {
 
 function Remove-RriseDisabledPlugins([string]$PayloadRoot) {
     $plugins = @(
+        "lib\plugins\kdevplatform\66\kdevandroid.dll",
         "lib\plugins\kdevplatform\66\kdevcraft.dll"
     )
 
@@ -710,6 +826,7 @@ if (-not $RiscvToolkitDir) {
 if (-not $ThuCompilerDir) {
     $ThuCompilerDir = Join-Path ([IO.Path]::GetFullPath((Join-Path $repoRoot ".."))) "thu-compiler"
 }
+$helloworldVerifyDir = Join-Path $RiscvToolkitDir "verify\helloworld"
 
 Require-Path $InstallTree "KDevelop install tree"
 Require-Path (Join-Path $InstallTree "bin\kdevelop.exe") "kdevelop.exe"
@@ -718,13 +835,46 @@ Require-Path $qtBin "Qt bin directory"
 Require-Path $windeployqt "windeployqt.exe"
 Require-Path $craftBin "Craft bin directory"
 Require-Path $RiscvToolkitDir "RISC-V toolkit directory"
+Require-Path (Join-Path $helloworldVerifyDir "helloworld.mk") "self-contained helloworld project"
+Require-Path (Join-Path $helloworldVerifyDir "platform\ck803\csi_core\include") "helloworld CK803 support headers"
+Require-Path (Join-Path $helloworldVerifyDir "platform\rpu\include") "helloworld RPU support headers"
+Require-Path (Join-Path $helloworldVerifyDir "lib\libth01A.a") "helloworld support library"
+foreach ($legacyVerifyDir in @("ck803_sample", "ifft_project")) {
+    $legacyPath = Join-Path $RiscvToolkitDir ("verify\{0}" -f $legacyVerifyDir)
+    if (Test-Path -LiteralPath $legacyPath) {
+        throw "Legacy toolkit verify directory must be removed before packaging: $legacyPath"
+    }
+}
 Require-Path $ThuCompilerDir "THU compiler directory"
+Require-Path (Join-Path $ThuCompilerDir "compile.bat") "THU compiler entry script"
+Require-Path (Join-Path $ThuCompilerDir "middle\runopt.bat") "THU compiler middle-end script"
+Require-Path (Join-Path $ThuCompilerDir "backend\THUmain.exe") "THU compiler backend"
+Require-Path (Join-Path $ThuCompilerDir "backend\FFTmain.exe") "THU FFT compiler"
+Require-Path (Join-Path $ThuCompilerDir "backend\FFTopt.exe") "THU FFT optimizer"
+Require-Path (Join-Path $ThuCompilerDir "tex-convertor\GReP-Simulator.exe") "THU tex convertor"
 Require-Path $cp210xZip "CP210x driver zip"
 Require-Path $logoSvg "RRISE logo"
 Require-Path $launcherSource "Launcher source"
 Require-Path $nsisScript "NSIS script"
 Require-Path $rriseLicense "RRISE Chinese license"
 Require-Path $licenseSourceDir "Repository license directory"
+if ($Win7Compatible -and (-not $QtRuntimeOverrideDir -or -not $QtDeclarativeOverrideDir -or -not $QtMultimediaOverrideDir)) {
+    throw "Win7Compatible requires QtRuntimeOverrideDir, QtDeclarativeOverrideDir, and QtMultimediaOverrideDir."
+}
+if ($QtRuntimeOverrideDir) {
+    Require-Path (Join-Path $QtRuntimeOverrideDir "Qt6Core.dll") "Qt runtime override Qt6Core.dll"
+    Require-Path (Join-Path $QtRuntimeOverrideDir "Qt6Gui.dll") "Qt runtime override Qt6Gui.dll"
+    Require-Path (Join-Path $QtRuntimeOverrideDir "vcruntime140.dll") "Qt runtime override vcruntime140.dll"
+    Require-Path (Join-Path $QtRuntimeOverrideDir "msvcp140.dll") "Qt runtime override msvcp140.dll"
+}
+if ($QtDeclarativeOverrideDir) {
+    Require-Path (Join-Path $QtDeclarativeOverrideDir "bin\Qt6Quick.dll") "Qt Declarative override Qt6Quick.dll"
+    Require-Path (Join-Path $QtDeclarativeOverrideDir "bin\Qt6QuickWidgets.dll") "Qt Declarative override Qt6QuickWidgets.dll"
+    Require-Path (Join-Path $QtDeclarativeOverrideDir "qml") "Qt Declarative override QML directory"
+}
+if ($QtMultimediaOverrideDir) {
+    Require-Path (Join-Path $QtMultimediaOverrideDir "bin\Qt6Multimedia.dll") "Qt Multimedia override Qt6Multimedia.dll"
+}
 
 if ($ValidateOnly) {
     Write-Host "Validation passed."
@@ -760,6 +910,10 @@ Write-Host "Copying RISC-V toolkit..."
 $toolkitPayload = Join-Path $appPayload "riscv_toolkit"
 New-Item -ItemType Directory -Force -Path $toolkitPayload | Out-Null
 Copy-Item -Path (Join-Path $RiscvToolkitDir "*") -Destination $toolkitPayload -Recurse -Force
+$helloworldPayload = Join-Path $toolkitPayload "verify\helloworld"
+foreach ($generatedDirectory in @("Obj", "Lst")) {
+    Remove-DirectoryInside (Join-Path $helloworldPayload $generatedDirectory) $toolkitPayload
+}
 Get-ChildItem -LiteralPath $toolkitPayload -Recurse -File | ForEach-Object {
     if ($_.IsReadOnly) {
         $_.IsReadOnly = $false
@@ -789,17 +943,30 @@ New-IcoFromSvg $logoSvg (Join-Path $appPics "rrise-logo.ico") $QtDir $artifactDi
 
 if (-not $SkipWindeployQt) {
     Write-Host "Deploying Qt runtime with windeployqt..."
-    & $windeployqt `
-        --release `
-        --compiler-runtime `
-        --force `
-        --ignore-library-errors `
-        --skip-plugin-types "position,qmltooling,generic" `
-        --add-plugin-types "sqldrivers" `
-        --dir (Join-Path $appPayload "bin") `
-        (Join-Path $appPayload "bin\kdevelop.exe")
-    if ($LASTEXITCODE -ne 0) {
-        throw "windeployqt failed with exit code $LASTEXITCODE"
+    $windeployStdout = Join-Path $artifactDir "windeployqt.stdout.log"
+    $windeployStderr = Join-Path $artifactDir "windeployqt.stderr.log"
+    $windeployProcess = Start-Process -FilePath $windeployqt `
+        -ArgumentList @(
+            "--release",
+            "--compiler-runtime",
+            "--force",
+            "--ignore-library-errors",
+            "--skip-plugin-types", "position,qmltooling,generic",
+            "--add-plugin-types", "sqldrivers",
+            "--dir", (Join-Path $appPayload "bin"),
+            (Join-Path $appPayload "bin\kdevelop.exe")
+        ) `
+        -NoNewWindow -Wait -PassThru `
+        -RedirectStandardOutput $windeployStdout `
+        -RedirectStandardError $windeployStderr
+    if (Test-Path -LiteralPath $windeployStdout) {
+        Get-Content -LiteralPath $windeployStdout | ForEach-Object { Write-Host $_ }
+    }
+    if (Test-Path -LiteralPath $windeployStderr) {
+        Get-Content -LiteralPath $windeployStderr | ForEach-Object { Write-Host $_ }
+    }
+    if ($windeployProcess.ExitCode -ne 0) {
+        throw "windeployqt failed with exit code $($windeployProcess.ExitCode)"
     }
 }
 
@@ -810,12 +977,38 @@ Copy-QtPluginType $QtDir (Join-Path $appPayload "bin") "multimedia"
 
 Write-Host "Copying non-Qt Craft runtime DLLs..."
 Copy-CraftRuntimeDlls $craftBin (Join-Path $appPayload "bin")
+Write-Host "Copying KIO worker runtime..."
+Copy-KioRuntime $CraftRoot $appPayload
 Write-Host "Copying hicolor icon theme index..."
 Copy-HicolorIconThemeIndex $craftBin $appPayload
 Write-Host "Copying KF6 zh_CN translations..."
 Copy-Kf6ZhCnTranslations $CraftRoot $appPayload
-Write-Host "Overriding selected KF6 runtime DLLs with system Qt builds..."
-Copy-SystemQtKf6Overrides $systemQtKf6Bin (Join-Path $appPayload "bin")
+if ($SkipSystemQtKf6Overrides) {
+    Write-Host "Skipping system Qt KF6 runtime overrides..."
+} else {
+    Write-Host "Overriding selected KF6 runtime DLLs with system Qt builds..."
+    Copy-SystemQtKf6Overrides $systemQtKf6Bin (Join-Path $appPayload "bin")
+}
+
+$payloadBin = Join-Path $appPayload "bin"
+if ($QtRuntimeOverrideDir) {
+    Write-Host "Applying Qt and MSVC runtime overrides from $QtRuntimeOverrideDir..."
+    Copy-ReleaseDlls $QtRuntimeOverrideDir $payloadBin
+}
+if ($QtDeclarativeOverrideDir) {
+    Write-Host "Applying Qt Declarative runtime overrides from $QtDeclarativeOverrideDir..."
+    Copy-QtModuleOverride $QtDeclarativeOverrideDir $payloadBin -IncludeQml
+}
+if ($QtMultimediaOverrideDir) {
+    Write-Host "Applying Qt Multimedia runtime overrides from $QtMultimediaOverrideDir..."
+    Copy-QtModuleOverride $QtMultimediaOverrideDir $payloadBin
+}
+if ($Win7Compatible) {
+    Write-Host "Removing optional runtime files that require Windows 8 or later..."
+    # Apply this final pruning after all runtime copies so a compatibility
+    # override cannot be accidentally shadowed by a host-side deployment.
+    Remove-Win7IncompatibleOptionalRuntime $appPayload
+}
 
 Write-Host "Copying RRISE license files..."
 Copy-Item -Path (Join-Path $licenseSourceDir "*") -Destination $licensePayload -Recurse -Force

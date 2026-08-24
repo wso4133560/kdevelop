@@ -263,7 +263,7 @@ void PatchReviewPlugin::updateKompareModel() {
         } catch ( const QString & /*str*/ ) {
             throw;
         } catch ( ... ) {
-            throw QStringLiteral( "lib/libdiff2 crashed, memory may be corrupted. Please restart kdevelop." );
+            throw QStringLiteral( "lib/libdiff2 crashed, memory may be corrupted. Please restart RRISE." );
         }
 
         for (m_depth = 0; m_depth < 10; ++m_depth) {

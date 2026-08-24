@@ -3,6 +3,7 @@
 !include "MUI2.nsh"
 !include "x64.nsh"
 !include "LogicLib.nsh"
+!include "WinVer.nsh"
 
 !ifndef APP_SOURCE
   !error "APP_SOURCE must point to the prepared staging directory."
@@ -11,6 +12,8 @@
 !ifndef OUTFILE
   !define OUTFILE "RRISE-Setup.exe"
 !endif
+
+!define CKLINK_DRIVER_ROOT "riscv_toolkit\debugger\T-HeadDebugServer_V5.16.6\drivers"
 
 Name "RRISE"
 OutFile "${OUTFILE}"
@@ -60,6 +63,14 @@ Var MoveContentsFailed
 Var MoveFindHandle
 Var MoveEntry
 Var DirectoryHasEntries
+Var CkLinkDriverRoot
+Var CkLinkLogPath
+Var CkLinkLogHandle
+Var CkLinkInfPath
+Var CkLinkUseModernPnPUtil
+Var CkLinkDriverSuccesses
+Var CkLinkDriverFailures
+Var CkLinkRebootRequired
 
 Function KillDebugServerConsole
   DetailPrint "Stopping DebugServerConsole.exe if it is running..."
@@ -129,6 +140,9 @@ Function CheckDirectoryHasEntries
 FunctionEnd
 
 Function PrepareInstallRollback
+  ; Create a transaction boundary before replacing files. Shortcuts,
+  ; templates, registry values, and the existing payload are restored if the
+  ; user cancels or any installation step fails.
   StrCpy $RollbackDir "$INSTDIR.rrise-rollback"
   StrCpy $RollbackPrepared 0
   StrCpy $RollbackPerformed 0
@@ -247,6 +261,8 @@ Function PrepareInstallRollback
 FunctionEnd
 
 Function RollbackInstallation
+  ; Restore in reverse dependency order. DebugServerConsole is stopped first
+  ; so locked debugger files cannot block restoration of the old payload.
   ${If} $RollbackPrepared != 1
     Return
   ${EndIf}
@@ -375,25 +391,165 @@ Function un.KillDebugServerConsole
   nsExec::ExecToLog '"$SYSDIR\taskkill.exe" /F /IM DebugServerConsole.exe /T'
 FunctionEnd
 
+Function WriteCkLinkLog
+  Exch $0
+  ${If} $CkLinkLogHandle != ""
+    FileWriteUTF16LE $CkLinkLogHandle "$0$\r$\n"
+  ${EndIf}
+  Pop $0
+FunctionEnd
+
+Function OpenCkLinkLog
+  StrCpy $CkLinkLogHandle ""
+  ReadEnvStr $0 "ProgramData"
+  ${If} $0 == ""
+    ReadEnvStr $0 "ALLUSERSPROFILE"
+  ${EndIf}
+
+  ${If} $0 != ""
+    StrCpy $1 "$0\RRISE\logs"
+    CreateDirectory "$1"
+    StrCpy $CkLinkLogPath "$1\cklink-driver-install.log"
+  ${Else}
+    StrCpy $CkLinkLogPath "$TEMP\RRISE-cklink-driver-install.log"
+  ${EndIf}
+
+  ClearErrors
+  FileOpen $CkLinkLogHandle "$CkLinkLogPath" w
+  ${If} ${Errors}
+    StrCpy $CkLinkLogHandle ""
+    StrCpy $CkLinkLogPath "$TEMP\RRISE-cklink-driver-install.log"
+    ClearErrors
+    FileOpen $CkLinkLogHandle "$CkLinkLogPath" w
+  ${EndIf}
+
+  ${If} ${Errors}
+    StrCpy $CkLinkLogHandle ""
+    DetailPrint "Unable to create CK-Link driver installation log."
+  ${Else}
+    FileWriteUTF16LE /BOM $CkLinkLogHandle "RRISE CK-Link driver installation log$\r$\n"
+  ${EndIf}
+FunctionEnd
+
+Function InstallOneCkLinkDriver
+  ${IfNot} ${FileExists} "$CkLinkInfPath"
+    DetailPrint "Missing CK-Link driver package: $CkLinkInfPath"
+    Push "MISSING: $CkLinkInfPath"
+    Call WriteCkLinkLog
+    IntOp $CkLinkDriverFailures $CkLinkDriverFailures + 1
+    Return
+  ${EndIf}
+
+  DetailPrint "Installing CK-Link driver package: $CkLinkInfPath"
+  Push "INF: $CkLinkInfPath"
+  Call WriteCkLinkLog
+
+  ${If} $CkLinkUseModernPnPUtil == 1
+    Push "Command mode: pnputil /add-driver /install"
+    Call WriteCkLinkLog
+    nsExec::ExecToStack /OEM '"$SYSDIR\pnputil.exe" /add-driver "$CkLinkInfPath" /install'
+  ${Else}
+    ; Win7 returns ERROR_NO_MORE_ITEMS when -i cannot bind an INF to a
+    ; currently connected device. The bundled INFs cover different CK-Link
+    ; generations, so import every package and let Plug and Play select the
+    ; matching package when the device is connected.
+    Push "Command mode: pnputil -a (stage only; device binding is deferred to Plug and Play)"
+    Call WriteCkLinkLog
+    nsExec::ExecToStack /OEM '"$SYSDIR\pnputil.exe" -a "$CkLinkInfPath"'
+  ${EndIf}
+  Pop $0
+  Pop $1
+
+  DetailPrint "$1"
+  Push "Exit code: $0"
+  Call WriteCkLinkLog
+  Push "$1"
+  Call WriteCkLinkLog
+
+  ${If} $0 == 0
+    IntOp $CkLinkDriverSuccesses $CkLinkDriverSuccesses + 1
+  ${ElseIf} $0 == 3010
+    IntOp $CkLinkDriverSuccesses $CkLinkDriverSuccesses + 1
+    StrCpy $CkLinkRebootRequired 1
+    SetRebootFlag true
+  ${Else}
+    IntOp $CkLinkDriverFailures $CkLinkDriverFailures + 1
+  ${EndIf}
+FunctionEnd
+
 Function InstallCkLinkDrivers
-  ${IfNot} ${FileExists} "$INSTDIR\riscv_toolkit\debugger\T-HeadDebugServer_V5.16.6\drivers\csky-cklink.inf"
+  StrCpy $CkLinkDriverRoot "$INSTDIR\${CKLINK_DRIVER_ROOT}"
+  ${IfNot} ${FileExists} "$CkLinkDriverRoot\csky-cklink.inf"
     MessageBox MB_ICONEXCLAMATION|MB_OK "未找到 CK-Link 调试驱动文件。调试功能可能无法识别板卡。"
     Return
   ${EndIf}
 
-  DetailPrint "Installing CK-Link debug drivers..."
+  Call OpenCkLinkLog
+  StrCpy $CkLinkDriverSuccesses 0
+  StrCpy $CkLinkDriverFailures 0
+  StrCpy $CkLinkRebootRequired 0
+
+  ReadRegStr $0 HKLM "SOFTWARE\Microsoft\Windows NT\CurrentVersion" "ProductName"
+  ReadRegStr $1 HKLM "SOFTWARE\Microsoft\Windows NT\CurrentVersion" "CurrentBuildNumber"
+  Push "OS: $0 (build $1)"
+  Call WriteCkLinkLog
+
+  ${If} ${IsWin7}
+    Push "SKIPPED: automatic CK-Link driver installation is disabled on Windows 7."
+    Call WriteCkLinkLog
+    Push "The driver payload remains available under: $CkLinkDriverRoot"
+    Call WriteCkLinkLog
+    ${If} $CkLinkLogHandle != ""
+      FileClose $CkLinkLogHandle
+      StrCpy $CkLinkLogHandle ""
+    ${EndIf}
+    DetailPrint "Skipping automatic CK-Link driver installation on Windows 7."
+    MessageBox MB_ICONINFORMATION|MB_OK "为避免旧版 CK-Link 内核驱动影响 Windows 7 系统稳定性，安装程序不会自动安装调试驱动。$\r$\n$\r$\n驱动文件已保留在：$CkLinkDriverRoot$\r$\n请先确认 RRISE 可以正常启动，再根据 CK-Link 硬件型号手动安装对应驱动。"
+    Return
+  ${EndIf}
+
+  ; Modern PnPUtil syntax was introduced by Windows 10 1607 (build 14393).
+  ${If} ${AtLeastBuild} 14393
+    StrCpy $CkLinkUseModernPnPUtil 1
+    DetailPrint "Installing CK-Link debug drivers with Windows 10+ PnPUtil syntax..."
+  ${Else}
+    StrCpy $CkLinkUseModernPnPUtil 0
+    DetailPrint "Staging CK-Link debug drivers with legacy Windows PnPUtil syntax..."
+  ${EndIf}
+
   ${If} ${RunningX64}
     ${DisableX64FSRedirection}
   ${EndIf}
-  nsExec::ExecToStack '"$SYSDIR\pnputil.exe" /add-driver "$INSTDIR\riscv_toolkit\debugger\T-HeadDebugServer_V5.16.6\drivers\*.inf" /subdirs /install'
-  Pop $0
-  Pop $1
+
+  ; Stage both legacy VID_C510 and current VID_32BF CK-Link driver families.
+  StrCpy $CkLinkInfPath "$CkLinkDriverRoot\csky-cklink.inf"
+  Call InstallOneCkLinkDriver
+  StrCpy $CkLinkInfPath "$CkLinkDriverRoot\libusbk\csky-cklink-v2.inf"
+  Call InstallOneCkLinkDriver
+  StrCpy $CkLinkInfPath "$CkLinkDriverRoot\winusb\csky-cklink-winusb.inf"
+  Call InstallOneCkLinkDriver
+  StrCpy $CkLinkInfPath "$CkLinkDriverRoot\cdc\csky-cklink-serial-port.inf"
+  Call InstallOneCkLinkDriver
+
   ${If} ${RunningX64}
     ${EnableX64FSRedirection}
   ${EndIf}
-  DetailPrint "$1"
-  ${If} $0 != 0
-    MessageBox MB_ICONEXCLAMATION|MB_OK "CK-Link 调试驱动安装失败，退出码：$0$\r$\n$1$\r$\n请确认安装程序以管理员权限运行，或手动安装：$INSTDIR\riscv_toolkit\debugger\T-HeadDebugServer_V5.16.6\drivers\csky-cklink.inf"
+
+  Push "Summary: success=$CkLinkDriverSuccesses, failed=$CkLinkDriverFailures, reboot=$CkLinkRebootRequired"
+  Call WriteCkLinkLog
+  ${If} $CkLinkUseModernPnPUtil == 0
+    Push "Legacy Windows note: reconnect CK-Link after setup so Plug and Play can bind the matching staged package."
+    Call WriteCkLinkLog
+  ${EndIf}
+  ${If} $CkLinkLogHandle != ""
+    FileClose $CkLinkLogHandle
+    StrCpy $CkLinkLogHandle ""
+  ${EndIf}
+
+  ${If} $CkLinkDriverFailures != 0
+    MessageBox MB_ICONEXCLAMATION|MB_OK "CK-Link 调试驱动包未全部导入成功：成功 $CkLinkDriverSuccesses 项，失败 $CkLinkDriverFailures 项。$\r$\n$\r$\nWindows 7 请确认已安装 SP1 和 SHA-2 代码签名支持更新。详细信息：$CkLinkLogPath"
+  ${Else}
+    DetailPrint "CK-Link driver packages staged successfully. Log: $CkLinkLogPath"
   ${EndIf}
 FunctionEnd
 
@@ -410,6 +566,11 @@ FunctionEnd
 Function .onInit
   StrCpy $RollbackPrepared 0
   StrCpy $InstallCommitted 0
+  ${If} ${IsWin7}
+    MessageBox MB_ICONEXCLAMATION|MB_YESNO|MB_DEFBUTTON2 "Windows 7 安全提示：安装前必须先拔下 CK-Link 调试器并重启系统。旧版 RRISE 安装过的 libusb0/libusbK 驱动不会随主程序卸载，连接设备时可能导致系统卡死。$\r$\n$\r$\n请仅在已经拔下 CK-Link 并完成重启后继续。是否确认继续安装？" IDYES win7_install_confirmed
+    Abort
+    win7_install_confirmed:
+  ${EndIf}
 FunctionEnd
 
 Function un.onInit

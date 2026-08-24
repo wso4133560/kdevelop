@@ -172,7 +172,7 @@
     <p xml:lang="zh-CN">KDevelop 提供了 C、C++ 和 JavaScript/QML 的解析器后端，并通过插件提供 PHP 和 Python 等语言的支持。</p>
     <p xml:lang="zh-TW">KDevelop 有 C、C++ 與 Javascript/QML 的剖析器後端，並有其他外部外掛程式支援 PHP 或 Python 等等。</p>
   </description>
-  <url type="homepage">https://kdevelop.org</url>
+  <url type="homepage">https://www.rrsemi.com/</url>
   <url type="bugtracker">https://bugs.kde.org/enter_bug.cgi?format=guided&amp;product=kdevelop</url>
   <url type="help">https://docs.kde.org/?application=kdevelop</url>
   <url type="donation">https://www.kde.org/community/donations/?app=kdevelop</url>

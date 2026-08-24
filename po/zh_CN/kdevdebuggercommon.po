@@ -210,10 +210,10 @@ msgstr "开启进程失败"
 msgid ""
 "<b>Debugger crashed.</b><p>The debugger process '%1' crashed.<br>Because of "
 "that the debug session has to be ended.<br>Try to reproduce the crash "
-"without KDevelop and report a bug.<br>"
+"without RRISE and report a bug.<br>"
 msgstr ""
 "<b>调试程序已经崩溃。</b><p>调试程序进程 %1 已经崩溃。<br>调试会话已经因此终"
-"止。<br>请尝试在不使用 KDevelop 的情况下重现此崩溃情景，并向 KDevelop 报告程"
+"止。<br>请尝试在不使用 RRISE 的情况下重现此崩溃情景，并向 RRISE 报告程"
 "序缺陷。<br>"
 
 #: midebugger.cpp:364

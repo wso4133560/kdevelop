@@ -442,7 +442,7 @@ int main( int argc, char *argv[] )
                          buildDateVersion,
                          i18n("The RRISE Integrated Development Environment"), KAboutLicense::GPL,
                          QString(), QString(),
-                         QStringLiteral("https://www.rrise.com/"));
+                         QStringLiteral("https://www.rrsemi.com/"));
     const QString rrisePackageTime = readRrisePackageTime();
     if (!rrisePackageTime.isEmpty()) {
         aboutData.setOtherText(i18n("打包时间：%1", rrisePackageTime));
@@ -800,7 +800,13 @@ int main( int argc, char *argv[] )
             // TODO: If there's more than one match: Allow the user to select which session to open?
             qCDebug(APP) << "Attempting to open session:" << sessionInfos.at(0).name;
             session = sessionInfos.at(0).uuid.toString();
+        } else if (projectUrl.isValid()) {
+            initialDirectories.append(UrlInfo(projectUrl.toLocalFile()));
         }
+    }
+
+    if (session.isEmpty() && qEnvironmentVariableIntValue("RRISE_WIN7_SAFE_MODE") > 0) {
+        session = QStringLiteral("rrise-win7-safe");
     }
 
     KDevIDEExtension::init();

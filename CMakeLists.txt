@@ -49,6 +49,7 @@ set(QT_MIN_VERSION "6.5.0")
 set(KF_MIN_VERSION "6.0.0")
 
 option(BUILD_DOC "Whether to build the documentation" ON)
+option(KDEV_ENABLE_WEBENGINE "Use Qt WebEngine for integrated documentation" ON)
 
 # we need some parts of the ECM CMake helpers
 find_package (ECM ${KF_MIN_VERSION} REQUIRED NO_MODULE)

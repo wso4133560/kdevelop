@@ -395,21 +395,47 @@ private:
                 if (duration > 0 && !addEvent(node, track, cycle, duration, loops, error))
                     return false;
             } else if (node.name == QLatin1String("For")) {
-                int count = 0;
+                // PE syntax treats For{N} as an exponent: the body executes
+                // 2^N times. The explicit expansion gives every generated
+                // event a stable cycle and source-loop annotation.
+                int exponent = 0;
                 if (node.args.size() != 2
-                    || !integerArgument(node.args.value(0), node.line, node.name, &count, error)) {
+                    || !integerArgument(node.args.value(0), node.line, node.name, &exponent, error)) {
                     if (error->isEmpty())
                         *error = QStringLiteral("line %1: \\For needs count and body").arg(node.line);
                     return false;
                 }
-                ++count;
-                if (count < 0) {
-                    *error = QStringLiteral("line %1: negative \\For count").arg(node.line);
+                if (exponent <= 0) {
+                    *error = QStringLiteral("line %1: \\For iteration count must be a positive integer").arg(node.line);
                     return false;
                 }
-                for (int i = 0; i < count; ++i) {
+                if (exponent >= 63) {
+                    *error = QStringLiteral("line %1: \\For execution count 2^%2 is too large")
+                                 .arg(node.line)
+                                 .arg(exponent);
+                    return false;
+                }
+                const qint64 executionCount = qint64{1} << exponent;
+                // Check both the single-block size and the cumulative counter;
+                // nested For blocks can otherwise bypass the event limit.
+                if (executionCount > m_options.maxEvents) {
+                    *error = QStringLiteral("line %1: \\For expands to %2 executions, exceeding limit %3")
+                                 .arg(node.line)
+                                 .arg(executionCount)
+                                 .arg(m_options.maxEvents);
+                    return false;
+                }
+                for (qint64 i = 0; i < executionCount; ++i) {
+                    if (++m_expansionSteps > m_options.maxEvents) {
+                        *error = QStringLiteral("line %1: expanded \\For iteration limit %2 exceeded")
+                                     .arg(node.line)
+                                     .arg(m_options.maxEvents);
+                        return false;
+                    }
                     if (!emitBlock(node.args.at(1), track, cycle,
-                                   loops + QStringList{QStringLiteral("For %1/%2").arg(i + 1).arg(count)}, error))
+                                   loops
+                                       + QStringList{QStringLiteral("For %1/%2").arg(i + 1).arg(executionCount)},
+                                   error))
                         return false;
                 }
             } else if (node.name == QLatin1String("If")) {
@@ -475,6 +501,7 @@ private:
 
     const Options& m_options;
     int m_nextId = 0;
+    qint64 m_expansionSteps = 0;
     QStringList m_warnings;
 };
 
@@ -786,7 +813,8 @@ QByteArray Analyzer::toJson(const Model& model)
     root[QStringLiteral("advisory_count")] = model.advisoryCount;
     root[QStringLiteral("bank_layout")] = model.bankLayout;
     root[QStringLiteral("timing_model")] =
-        QStringLiteral("Static issue schedule: operations=1 cycle, For{N}=N+1, Wait{N}=N cycles.");
+        QStringLiteral("Static issue schedule: operations=1 cycle, For{N}=2^N executions (N is a positive integer), "
+                       "Wait{N}=N cycles.");
     QJsonArray tracks;
     for (const auto& track : model.tracks) {
         QJsonObject trackObject;

@@ -1,6 +1,6 @@
 #include "project_config.h"
-
-extern void rpu_thu_printf(const char *fmt, ...);
+#include "rpu_thu_uart_drv.h"
+#include "clk_cfg_drv.h"
 
 volatile unsigned int g_project_heartbeat = 0;
 
