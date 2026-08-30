@@ -850,7 +850,6 @@ Require-Path (Join-Path $ThuCompilerDir "compile.bat") "THU compiler entry scrip
 Require-Path (Join-Path $ThuCompilerDir "middle\runopt.bat") "THU compiler middle-end script"
 Require-Path (Join-Path $ThuCompilerDir "backend\THUmain.exe") "THU compiler backend"
 Require-Path (Join-Path $ThuCompilerDir "backend\FFTmain.exe") "THU FFT compiler"
-Require-Path (Join-Path $ThuCompilerDir "backend\FFTopt.exe") "THU FFT optimizer"
 Require-Path (Join-Path $ThuCompilerDir "tex-convertor\GReP-Simulator.exe") "THU tex convertor"
 Require-Path $cp210xZip "CP210x driver zip"
 Require-Path $logoSvg "RRISE logo"
