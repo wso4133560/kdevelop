@@ -1,0 +1,8 @@
+<!DOCTYPE gui SYSTEM "kpartgui.dtd">
+<gui name="KDevGrepSimulator" version="1" translationDomain="kdevgrepsimulator">
+  <MenuBar>
+    <Menu name="tools">
+      <Action name="show_grep_simulator" />
+    </Menu>
+  </MenuBar>
+</gui>

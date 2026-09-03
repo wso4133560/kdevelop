@@ -1,0 +1,10 @@
+{
+    "KPlugin": {
+        "Category": "Utilities",
+        "Description": "Runs GReP simulations and analyzes profile results.",
+        "Icon": "media-playback-start",
+        "Name": "GReP Simulator"
+    },
+    "X-KDevelop-Category": "Global",
+    "X-KDevelop-Mode": "GUI"
+}

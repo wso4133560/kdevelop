@@ -16,7 +16,6 @@
 
 #include <KLocalizedString>
 #include <KIO/StoredTransferJob>
-#include <KFilePlacesModel>
 #include <KParts/MainWindow>
 #include <KActionCollection>
 #include <KActionMenu>
@@ -50,8 +49,13 @@ FileManager::FileManager(QWidget* parent)
     auto *l = new QVBoxLayout(this);
     l->setContentsMargins(0, 0, 0, 0);
     l->setSpacing(0);
-    auto* model = new KFilePlacesModel( this );
-    urlnav = new KUrlNavigator(model, QUrl(cg.readEntry( "LastLocation", QUrl::fromLocalFile( QDir::homePath() ) )), this );
+    // KFilePlacesModel enumerates every storage device synchronously on Windows.
+    // A disconnected or unhealthy USB/storage driver can block CreateFileW and
+    // freeze the entire IDE during startup. The file-system view only needs path
+    // navigation, so omit the optional places model and avoid device probing.
+    urlnav = new KUrlNavigator(nullptr,
+                               QUrl(cg.readEntry("LastLocation", QUrl::fromLocalFile(QDir::homePath()))),
+                               this);
 
     connect(urlnav, &KUrlNavigator::urlChanged, this, &FileManager::gotoUrl);
 
