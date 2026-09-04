@@ -189,7 +189,6 @@
   <DefineGroup append="build_operations" name="build_operations"/>
   <DefineGroup append="run_operations" name="run_operations"/>
   <Action name="switch_runtimes" group="run_operations"/>
-  <Action name="run_execute" group="run_operations"/>
   <Action name="run_debug" group="run_operations"/>
   <Action name="run_stop_all" group="run_operations" />
   <Action name="run_stop_menu" group="run_operations" />
