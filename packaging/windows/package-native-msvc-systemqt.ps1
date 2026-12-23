@@ -323,6 +323,15 @@ set "compiler_path=%~dp0"
 for %%I in ("%compiler_path%.") do set "compiler_path=%%~fI"
 '@
     $content = [regex]::Replace($content, $compilerPathPattern, $replacement, 1)
+    # A subsequent copy/rename must not mask a failed FFTmain invocation.
+    $fftInvocation = '(?im)^[ \t]*"%FFT_COMPILER%"[ \t]+--type[ \t]+I?FFT[^\r\n]*'
+    if ([regex]::Matches($content, $fftInvocation).Count -ne 2) {
+        throw "Unsupported THU compiler compile.bat: expected FFT and IFFT invocations."
+    }
+    $content = [regex]::Replace($content, $fftInvocation, {
+        param($match)
+        $match.Value.TrimEnd() + "`r`n" + '    if not "!errorlevel!"=="0" exit /b !errorlevel!'
+    })
     $localSourceReplacement = @'
             set "local_source=__rrise_thu_%%~na%%~xa"
             copy /y "%%a" "!local_source!" > nul
@@ -330,14 +339,14 @@ for %%I in ("%compiler_path%.") do set "compiler_path=%%~fI"
                 echo ERROR: failed to copy "%%a" to working directory!
                 exit /b 1
             )
-            call "%MIDDLE%" "!local_source!" "!bitcode_file!"
+            call "%MIDDLE%" "!local_source!" "!bitcode_file!"$1
             set "middle_exit=!errorlevel!"
             if exist "!local_source!" del /f /q "!local_source!"
             if !middle_exit! neq 0 exit /b !middle_exit!
 '@
     $content = [regex]::Replace(
         $content,
-        'call "%MIDDLE%" "%%a" "!bitcode_file!"',
+        'call "%MIDDLE%" "%%a" "!bitcode_file!"([^\r\n]*)',
         $localSourceReplacement,
         1
     )
@@ -346,12 +355,12 @@ for %%I in ("%compiler_path%.") do set "compiler_path=%%~fI"
             if exist "ConfigPack_sw.txt" del /f /q "ConfigPack_sw.txt"
             set "tex_convertor_log=!file_name_without_ext!_tex_convertor.log"
             "%TEX_CONVERTOR%" -no_run -hw  Schedule.tex > "!tex_convertor_log!" 2>&1
-            if errorlevel 1 exit /b !errorlevel!
+            if not "!errorlevel!"=="0" exit /b !errorlevel!
             if not exist "ConfigPack.h" ping -n 2 127.0.0.1 > nul
             if not exist "ConfigPack.h" (
                 echo WARN: "ConfigPack.h" is not generated, retrying tex convertor...
                 "%TEX_CONVERTOR%" -no_run -hw  Schedule.tex >> "!tex_convertor_log!" 2>&1
-                if errorlevel 1 exit /b !errorlevel!
+                if not "!errorlevel!"=="0" exit /b !errorlevel!
                 if not exist "ConfigPack.h" ping -n 2 127.0.0.1 > nul
             )
 '@
@@ -898,6 +907,8 @@ Require-Path (Join-Path $ThuCompilerDir "compile.bat") "THU compiler entry scrip
 Require-Path (Join-Path $ThuCompilerDir "middle\runopt.bat") "THU compiler middle-end script"
 Require-Path (Join-Path $ThuCompilerDir "backend\THUmain.exe") "THU compiler backend"
 Require-Path (Join-Path $ThuCompilerDir "backend\FFTmain.exe") "THU FFT compiler"
+Require-Path (Join-Path $ThuCompilerDir "llvm\bin\clang++.exe") "THU clang frontend"
+Require-Path (Join-Path $ThuCompilerDir "llvm\bin\opt.exe") "THU LLVM optimizer"
 Require-Path (Join-Path $ThuCompilerDir "tex-convertor\GReP-Simulator.exe") "THU tex convertor"
 Require-Path $cp210xZip "CP210x driver zip"
 Require-Path $logoSvg "RRISE logo"

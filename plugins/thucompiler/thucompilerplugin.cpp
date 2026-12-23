@@ -2,6 +2,8 @@
     SPDX-License-Identifier: GPL-2.0-or-later
 */
 
+#include "thucompilerutils.h"
+
 #include <interfaces/icore.h>
 #include <interfaces/iplugin.h>
 #include <interfaces/iproject.h>
@@ -20,7 +22,6 @@
 #include <QClipboard>
 #include <QComboBox>
 #include <QCoreApplication>
-#include <QDateTime>
 #include <QDialog>
 #include <QDir>
 #include <QEvent>
@@ -43,12 +44,14 @@
 #include <QStackedWidget>
 #include <QStandardPaths>
 #include <QStyle>
+#include <QTemporaryDir>
 #include <QTextStream>
 #include <QTimer>
 #include <QToolButton>
 #include <QVBoxLayout>
 
 #include <limits>
+#include <memory>
 #include <utility>
 
 class ThuCompilerPlugin;
@@ -128,6 +131,8 @@ public:
         , m_optCombo(new QComboBox(this))
         , m_fftPotSpin(new QSpinBox(this))
         , m_ifftPotSpin(new QSpinBox(this))
+        , m_fftModeCombo(new QComboBox(this))
+        , m_ifftModeCombo(new QComboBox(this))
         , m_outputDirEdit(new QPlainTextEdit(this))
         , m_compilerRootLabel(new QLabel(this))
         , m_compileButton(new QPushButton(QStringLiteral("开始编译"), this))
@@ -327,6 +332,7 @@ private:
                 "#sidePanel { border-left: 1px solid #3c3c3c; background: #252526; color: #cccccc; }"
                 "#outputTitle { font-weight: 600; }"
                 "#successBanner { background: #143d25; border: 1px solid #287a3e; color: #89d185; border-radius: 6px; padding: 8px; }"
+                "#warningBanner { background: #4a3b16; border: 1px solid #8a6d1d; color: #f4d47a; border-radius: 6px; padding: 8px; }"
                 "QGroupBox { border: 1px solid #3c3c3c; border-radius: 6px; margin-top: 10px; color: #d4d4d4; }"
                 "QGroupBox::title { subcontrol-origin: margin; left: 8px; padding: 0 4px; color: #d4d4d4; }"
                 "QCheckBox, QRadioButton { color: #d4d4d4; }"
@@ -357,6 +363,7 @@ private:
             "#sidePanel { border-left: 1px solid #d9dde7; background: #fbfbfd; }"
             "#outputTitle { font-weight: 600; }"
             "#successBanner { background: #eef8ee; border: 1px solid #cae8ca; color: #2b8a3e; border-radius: 6px; padding: 8px; }"
+            "#warningBanner { background: #fff8df; border: 1px solid #e4c65a; color: #8a6500; border-radius: 6px; padding: 8px; }"
             "QPushButton { min-height: 26px; }"
             "QPushButton#primaryButton { background: #673ab7; color: white; border: 0; border-radius: 4px; padding: 8px 16px; }"
             "QPushButton#primaryButton:disabled { background: #b8acd2; }"
@@ -381,7 +388,7 @@ private:
 
     void setupOptionPages()
     {
-        auto makePotPage = [this](QSpinBox* spinBox, const QString& labelText) {
+        auto makePotPage = [this](QSpinBox* spinBox, QComboBox* modeCombo, const QString& labelText) {
             auto* page = new QWidget(this);
             auto* layout = new QVBoxLayout(page);
             spinBox->setRange(1, std::numeric_limits<int>::max());
@@ -389,6 +396,10 @@ private:
             spinBox->setKeyboardTracking(false);
             layout->addWidget(new QLabel(labelText, page));
             layout->addWidget(spinBox);
+            modeCombo->addItem(QStringLiteral("Int"), QStringLiteral("Int"));
+            modeCombo->addItem(QStringLiteral("Fp"), QStringLiteral("Fp"));
+            layout->addWidget(new QLabel(QStringLiteral("数据模式"), page));
+            layout->addWidget(modeCombo);
             layout->addStretch();
             return page;
         };
@@ -408,8 +419,8 @@ private:
         thcLayout->addWidget(showDetails);
         thcLayout->addStretch();
 
-        m_optionStack->addWidget(makePotPage(m_fftPotSpin, QStringLiteral("FFT pot_num")));
-        m_optionStack->addWidget(makePotPage(m_ifftPotSpin, QStringLiteral("IFFT pot_num")));
+        m_optionStack->addWidget(makePotPage(m_fftPotSpin, m_fftModeCombo, QStringLiteral("FFT pot_num")));
+        m_optionStack->addWidget(makePotPage(m_ifftPotSpin, m_ifftModeCombo, QStringLiteral("IFFT pot_num")));
         m_optionStack->addWidget(thcPage);
     }
 
@@ -426,12 +437,15 @@ private:
     void readSettings()
     {
         const KConfigGroup config(KSharedConfig::openConfig(), QStringLiteral("ThuCompiler"));
-        m_compilerRoot = config.readEntry("CompilerRoot", locateCompilerRoot());
+        m_compilerRoot = config.readEntry("CompilerRoot", QString());
+        resolveCompilerRoot();
         m_outputDirectory = config.readEntry("OutputDirectory", QDir(defaultProjectDirectory()).filePath(QStringLiteral("thu-compiler-output")));
         m_outputDirEdit->setPlainText(QDir::toNativeSeparators(m_outputDirectory));
         m_optCombo->setCurrentIndex(config.readEntry("OptimizationIndex", 0));
         m_fftPotSpin->setValue(config.readEntry("FftPotNum", 1024));
         m_ifftPotSpin->setValue(config.readEntry("IfftPotNum", 1024));
+        m_fftModeCombo->setCurrentIndex(config.readEntry("FftModeIndex", 0));
+        m_ifftModeCombo->setCurrentIndex(config.readEntry("IfftModeIndex", 0));
     }
 
     void writeSettings() const
@@ -442,33 +456,28 @@ private:
         config.writeEntry("OptimizationIndex", m_optCombo->currentIndex());
         config.writeEntry("FftPotNum", m_fftPotSpin->value());
         config.writeEntry("IfftPotNum", m_ifftPotSpin->value());
+        config.writeEntry("FftModeIndex", m_fftModeCombo->currentIndex());
+        config.writeEntry("IfftModeIndex", m_ifftModeCombo->currentIndex());
         config.sync();
     }
 
-    QString locateCompilerRoot() const
+    void resolveCompilerRoot()
     {
-        const QString envRoot = QString::fromLocal8Bit(qgetenv("THU_COMPILER_ROOT")).trimmed();
-        if (isCompilerRoot(envRoot)) {
-            return QDir::cleanPath(envRoot);
-        }
-
         const QString appDir = QCoreApplication::applicationDirPath();
         const QStringList candidates = {
+            m_compilerRoot,
+            qEnvironmentVariable("THU_COMPILER_ROOT"),
             QDir(appDir).absoluteFilePath(QStringLiteral("../thu-compiler")),
             QDir(appDir).absoluteFilePath(QStringLiteral("../../thu-compiler")),
-            QDir(QDir::currentPath()).absoluteFilePath(QStringLiteral("../thu-compiler")),
         };
-        for (const QString& candidate : candidates) {
-            if (isCompilerRoot(candidate)) {
-                return QDir::cleanPath(candidate);
+        const QString root = ThuCompiler::findCompiler(candidates);
+        if (!m_compilerRoot.isEmpty() && root != m_compilerRoot) {
+            const QString problem = ThuCompiler::compilerProblem(m_compilerRoot);
+            if (!problem.isEmpty()) {
+                appendOutput(QStringLiteral("[WARN] 已跳过无效编译器目录 %1：%2\n").arg(m_compilerRoot, problem));
             }
         }
-        return {};
-    }
-
-    static bool isCompilerRoot(const QString& path)
-    {
-        return !path.isEmpty() && QFileInfo::exists(QDir(path).filePath(QStringLiteral("compile.bat")));
+        m_compilerRoot = root;
     }
 
     QString compileBatPath() const
@@ -576,6 +585,11 @@ private Q_SLOTS:
         if (directory.isEmpty()) {
             return;
         }
+        const QString problem = ThuCompiler::compilerProblem(directory);
+        if (!problem.isEmpty()) {
+            appendOutput(QStringLiteral("[ERROR] 无法使用 %1：%2。已保留原编译器设置。\n").arg(directory, problem));
+            return;
+        }
         m_compilerRoot = QDir::cleanPath(directory);
         updateCompilerRootLabel();
         writeSettings();
@@ -600,28 +614,48 @@ private Q_SLOTS:
             appendOutput(QStringLiteral("[WARN] 编译进程正在运行。\n"));
             return;
         }
-        if (!isCompilerRoot(m_compilerRoot)) {
-            appendOutput(QStringLiteral("[ERROR] 未找到 THU compiler compile.bat，请设置编译器目录。\n"));
+        m_statusLabel->clear();
+        resolveCompilerRoot();
+        updateCompilerRootLabel();
+        if (m_compilerRoot.isEmpty()) {
+            appendOutput(QStringLiteral("[ERROR] 未找到可用的 THU 编译器，请选择包含 compile.bat 和完整工具链的目录。\n"));
+            setStatus(false);
             return;
         }
-        if (!saveCurrentFile()) {
+        if (m_mode == CompileMode::Thc && !saveCurrentFile()) {
+            setStatus(false);
             return;
         }
 
-        const QString outputDir = normalizedOutputDirectory();
+        const QString outputDir = QDir(normalizedOutputDirectory()).absolutePath();
+        m_runOutputDir = outputDir;
         QDir().mkpath(outputDir);
         if (!QFileInfo(outputDir).isDir()) {
             appendOutput(QStringLiteral("[ERROR] 输出目录无效：%1\n").arg(QDir::toNativeSeparators(outputDir)));
+            setStatus(false);
             return;
         }
 
         m_expectedHeaderPaths.clear();
         m_expectedReportPaths.clear();
+        m_expectedTexPaths.clear();
+        m_usedO1Fallback = false;
         QStringList args;
-        if (m_mode == CompileMode::Fft) {
-            args = {QStringLiteral("/c"), QStringLiteral("call"), compileBatPath(), QStringLiteral("-FFT"), QString::number(m_fftPotSpin->value())};
-        } else if (m_mode == CompileMode::Ifft) {
-            args = {QStringLiteral("/c"), QStringLiteral("call"), compileBatPath(), QStringLiteral("-IFFT"), QString::number(m_ifftPotSpin->value())};
+        if (m_mode != CompileMode::Thc) {
+            // compile.bat scans log*.tex. Never let it convert a previous run's files.
+            m_fftWork = std::make_unique<QTemporaryDir>(QDir(outputDir).filePath(QStringLiteral(".rrise-fft-XXXXXX")));
+            if (!m_fftWork->isValid()) {
+                appendOutput(QStringLiteral("[ERROR] 无法创建临时编译目录：%1\n").arg(m_fftWork->errorString()));
+                m_fftWork.reset();
+                setStatus(false);
+                return;
+            }
+            const bool inverse = m_mode == CompileMode::Ifft;
+            m_transform = inverse ? QStringLiteral("IFFT") : QStringLiteral("FFT");
+            m_points = (inverse ? m_ifftPotSpin : m_fftPotSpin)->value();
+            args = {QStringLiteral("/d"), QStringLiteral("/c"), QStringLiteral("call"), QDir::toNativeSeparators(compileBatPath()),
+                    QLatin1Char('-') + m_transform, QString::number(m_points), QStringLiteral("-mode"),
+                    (inverse ? m_ifftModeCombo : m_fftModeCombo)->currentData().toString()};
         } else {
             QStringList files;
             for (int i = 0; i < m_fileList->count(); ++i) {
@@ -644,12 +678,40 @@ private Q_SLOTS:
             scriptLines << QStringLiteral("setlocal");
             for (const QString& file : std::as_const(files)) {
                 const QString baseName = QFileInfo(file).completeBaseName();
+                const QString texPath = QDir(outputDir).filePath(baseName + QStringLiteral(".tex"));
                 const QString headerPath = QDir(outputDir).filePath(baseName + QStringLiteral(".h"));
+                m_expectedTexPaths << texPath;
                 m_expectedHeaderPaths << headerPath;
                 m_expectedReportPaths << QDir(outputDir).filePath(baseName + QStringLiteral(".report"));
+
+                // Remove stale artifacts so a failed backend cannot be mistaken for a successful build.
+                scriptLines << QStringLiteral("if exist %1 del /f /q %1").arg(quoteCmdArg(texPath));
+                scriptLines << QStringLiteral("if exist %1 del /f /q %1").arg(quoteCmdArg(headerPath));
+                scriptLines << QStringLiteral("if exist %1 del /f /q %1").arg(quoteCmdArg(m_expectedReportPaths.back()));
             }
+            scriptLines << QStringLiteral("if exist %1 del /f /q %1").arg(quoteCmdArg(QDir(outputDir).filePath(QStringLiteral("Schedule.tex"))));
+            scriptLines << QStringLiteral("if exist %1 del /f /q %1").arg(quoteCmdArg(QDir(outputDir).filePath(QStringLiteral("ConfigPack.h"))));
+            scriptLines << QStringLiteral("if exist %1 del /f /q %1").arg(quoteCmdArg(QDir(outputDir).filePath(QStringLiteral("ConfigPack_sw.txt"))));
             scriptLines << QStringLiteral("call %1 -THC %2 %3")
                                .arg(quoteCmdArg(compileBatPath()), opt, quoteCmdArg(files.join(QStringLiteral(";"))));
+            if (opt == QStringLiteral("-O2")) {
+                scriptLines << QStringLiteral("if not errorlevel 1 exit /b 0");
+                scriptLines << QStringLiteral("echo [WARN] THU Compiler O2 backend did not produce a complete configuration; retrying with O1.");
+                for (const QString& texPath : std::as_const(m_expectedTexPaths)) {
+                    scriptLines << QStringLiteral("if exist %1 del /f /q %1").arg(quoteCmdArg(texPath));
+                }
+                for (const QString& headerPath : std::as_const(m_expectedHeaderPaths)) {
+                    scriptLines << QStringLiteral("if exist %1 del /f /q %1").arg(quoteCmdArg(headerPath));
+                }
+                for (const QString& reportPath : std::as_const(m_expectedReportPaths)) {
+                    scriptLines << QStringLiteral("if exist %1 del /f /q %1").arg(quoteCmdArg(reportPath));
+                }
+                scriptLines << QStringLiteral("if exist %1 del /f /q %1").arg(quoteCmdArg(QDir(outputDir).filePath(QStringLiteral("Schedule.tex"))));
+                scriptLines << QStringLiteral("if exist %1 del /f /q %1").arg(quoteCmdArg(QDir(outputDir).filePath(QStringLiteral("ConfigPack.h"))));
+                scriptLines << QStringLiteral("if exist %1 del /f /q %1").arg(quoteCmdArg(QDir(outputDir).filePath(QStringLiteral("ConfigPack_sw.txt"))));
+                scriptLines << QStringLiteral("call %1 -THC -O1 %2")
+                                   .arg(quoteCmdArg(compileBatPath()), quoteCmdArg(files.join(QStringLiteral(";"))));
+            }
             scriptLines << QStringLiteral("if errorlevel 1 exit /b %errorlevel%");
             scriptLines << QStringLiteral("exit /b 0");
 
@@ -666,7 +728,8 @@ private Q_SLOTS:
         }
 
         appendOutput(QStringLiteral("\n[INFO] 编译器：%1\n").arg(QDir::toNativeSeparators(compileBatPath())));
-        appendOutput(QStringLiteral("[INFO] 工作目录：%1\n").arg(QDir::toNativeSeparators(outputDir)));
+        const QString workDir = m_fftWork ? m_fftWork->path() : outputDir;
+        appendOutput(QStringLiteral("[INFO] 工作目录：%1\n").arg(QDir::toNativeSeparators(workDir)));
         appendOutput(QStringLiteral("[INFO] 命令：cmd.exe %1\n").arg(args.join(QLatin1Char(' '))));
 
         QProcessEnvironment environment = QProcessEnvironment::systemEnvironment();
@@ -687,7 +750,7 @@ private Q_SLOTS:
 
         m_process->setProgram(QStringLiteral("cmd.exe"));
         m_process->setArguments(args);
-        m_process->setWorkingDirectory(outputDir);
+        m_process->setWorkingDirectory(workDir);
         m_process->setProcessEnvironment(environment);
         m_process->setProcessChannelMode(QProcess::MergedChannels);
         m_compileButton->setEnabled(false);
@@ -697,12 +760,40 @@ private Q_SLOTS:
 
     void readProcessOutput()
     {
-        appendOutput(QString::fromLocal8Bit(m_process->readAll()));
+        const QString output = QString::fromLocal8Bit(m_process->readAll());
+        appendOutput(output);
+        if (!m_usedO1Fallback && output.contains(QStringLiteral("[WARN] THU Compiler O2 backend did not produce a complete configuration; retrying with O1."))) {
+            m_usedO1Fallback = true;
+        }
     }
 
     void processFinished(int exitCode, QProcess::ExitStatus exitStatus)
     {
+        readProcessOutput();
         bool ok = exitStatus == QProcess::NormalExit && exitCode == 0;
+        if (m_fftWork) {
+            const QDir work(m_fftWork->path());
+            if (ok) {
+                QString problem = ThuCompiler::validateFft(work, m_transform, m_points);
+                if (problem.isEmpty()) {
+                    problem = ThuCompiler::publishFft(work, QDir(m_runOutputDir));
+                }
+                if (!problem.isEmpty()) {
+                    appendOutput(QStringLiteral("[ERROR] %1\n").arg(problem));
+                    ok = false;
+                }
+            }
+            if (!ok) {
+                const auto logs = work.entryList({QStringLiteral("*_tex_convertor.log")}, QDir::Files | QDir::NoSymLinks);
+                for (const auto& name : logs) {
+                    QFile log(work.filePath(name));
+                    if (log.open(QIODevice::ReadOnly)) {
+                        appendOutput(QStringLiteral("[INFO] %1\n%2\n").arg(name, QString::fromLocal8Bit(log.read(4096))));
+                    }
+                }
+            }
+            m_fftWork.reset();
+        }
         QStringList missingOutputs;
         if (ok) {
             for (const QString& headerPath : std::as_const(m_expectedHeaderPaths)) {
@@ -715,6 +806,11 @@ private Q_SLOTS:
                     missingOutputs << reportPath;
                 }
             }
+            for (const QString& texPath : std::as_const(m_expectedTexPaths)) {
+                if (!QFileInfo::exists(texPath)) {
+                    missingOutputs << texPath;
+                }
+            }
         }
         if (!missingOutputs.isEmpty()) {
             ok = false;
@@ -723,7 +819,13 @@ private Q_SLOTS:
                 appendOutput(QStringLiteral("  %1\n").arg(QDir::toNativeSeparators(outputPath)));
             }
         }
-        appendOutput(ok ? QStringLiteral("[INFO] 编译成功。\n") : QStringLiteral("[ERROR] 编译失败，退出码：%1\n").arg(exitCode));
+        if (ok) {
+            appendOutput(QStringLiteral("[INFO] 编译成功。\n"));
+        } else if (exitCode != 0) {
+            appendOutput(QStringLiteral("[ERROR] 编译失败，退出码：%1\n").arg(exitCode));
+        } else {
+            appendOutput(QStringLiteral("[ERROR] 编译失败，请检查上方错误信息。\n"));
+        }
         removeCompileScript();
         setStatus(ok);
         m_compileButton->setEnabled(true);
@@ -733,7 +835,9 @@ private Q_SLOTS:
 
     void processError(QProcess::ProcessError error)
     {
-        Q_UNUSED(error);
+        if (error == QProcess::FailedToStart) {
+            m_fftWork.reset();
+        }
         appendOutput(QStringLiteral("[ERROR] 无法启动编译进程：%1\n").arg(m_process->errorString()));
         m_compileButton->setEnabled(true);
         m_compileButton->setText(QStringLiteral("开始编译"));
@@ -816,10 +920,10 @@ private:
 
     void updateCompilerRootLabel()
     {
-        if (isCompilerRoot(m_compilerRoot)) {
+        if (!m_compilerRoot.isEmpty()) {
             m_compilerRootLabel->setText(QDir::toNativeSeparators(m_compilerRoot));
         } else {
-            m_compilerRootLabel->setText(QStringLiteral("未找到 compile.bat"));
+            m_compilerRootLabel->setText(QStringLiteral("未找到可用的 THU 编译器"));
         }
     }
 
@@ -844,10 +948,15 @@ private:
 
     void setStatus(bool success)
     {
-        const QString outputDir = QDir::toNativeSeparators(normalizedOutputDirectory());
+        const QString outputDir = QDir::toNativeSeparators(m_runOutputDir);
         if (success) {
-            m_statusLabel->setText(QStringLiteral("✓ 编译成功    输出目录：%1").arg(outputDir));
-            m_statusLabel->setObjectName(QStringLiteral("successBanner"));
+            if (m_usedO1Fallback) {
+                m_statusLabel->setText(QStringLiteral("⚠ O2 后端失败，已回退到 O1 完成    输出目录：%1").arg(outputDir));
+                m_statusLabel->setObjectName(QStringLiteral("warningBanner"));
+            } else {
+                m_statusLabel->setText(QStringLiteral("✓ 编译成功    输出目录：%1").arg(outputDir));
+                m_statusLabel->setObjectName(QStringLiteral("successBanner"));
+            }
         } else {
             m_statusLabel->setText(QStringLiteral("编译失败，请查看输出日志。"));
             m_statusLabel->setObjectName(QString());
@@ -866,6 +975,8 @@ private:
     QComboBox* const m_optCombo;
     QSpinBox* const m_fftPotSpin;
     QSpinBox* const m_ifftPotSpin;
+    QComboBox* const m_fftModeCombo;
+    QComboBox* const m_ifftModeCombo;
     QPlainTextEdit* const m_outputDirEdit;
     QLabel* const m_compilerRootLabel;
     QPushButton* const m_compileButton;
@@ -887,9 +998,15 @@ private:
     bool m_themeStyleSheetUpdatePending = false;
     QString m_compilerRoot;
     QString m_outputDirectory;
+    QString m_runOutputDir;
+    std::unique_ptr<QTemporaryDir> m_fftWork;
+    QString m_transform;
+    int m_points = 0;
     QString m_compileScriptPath;
     QStringList m_expectedHeaderPaths;
     QStringList m_expectedReportPaths;
+    QStringList m_expectedTexPaths;
+    bool m_usedO1Fallback = false;
 };
 
 class ThuCompilerPlugin : public KDevelop::IPlugin
