@@ -69,6 +69,7 @@ Var CkLinkLogHandle
 Var CkLinkInfPath
 Var CkLinkUseModernPnPUtil
 Var CkLinkDriverSuccesses
+Var CkLinkDriverDeferred
 Var CkLinkDriverFailures
 Var CkLinkRebootRequired
 
@@ -468,6 +469,11 @@ Function InstallOneCkLinkDriver
 
   ${If} $0 == 0
     IntOp $CkLinkDriverSuccesses $CkLinkDriverSuccesses + 1
+  ${ElseIf} $0 == 259
+    ; ERROR_NO_MORE_ITEMS means the INF was accepted but no connected device
+    ; needed a new binding. PnPUtil may return this when the installed driver
+    ; is already current or when the matching device is not connected.
+    IntOp $CkLinkDriverDeferred $CkLinkDriverDeferred + 1
   ${ElseIf} $0 == 3010
     IntOp $CkLinkDriverSuccesses $CkLinkDriverSuccesses + 1
     StrCpy $CkLinkRebootRequired 1
@@ -486,6 +492,7 @@ Function InstallCkLinkDrivers
 
   Call OpenCkLinkLog
   StrCpy $CkLinkDriverSuccesses 0
+  StrCpy $CkLinkDriverDeferred 0
   StrCpy $CkLinkDriverFailures 0
   StrCpy $CkLinkRebootRequired 0
 
@@ -535,7 +542,7 @@ Function InstallCkLinkDrivers
     ${EnableX64FSRedirection}
   ${EndIf}
 
-  Push "Summary: success=$CkLinkDriverSuccesses, failed=$CkLinkDriverFailures, reboot=$CkLinkRebootRequired"
+  Push "Summary: success=$CkLinkDriverSuccesses, deferred=$CkLinkDriverDeferred, failed=$CkLinkDriverFailures, reboot=$CkLinkRebootRequired"
   Call WriteCkLinkLog
   ${If} $CkLinkUseModernPnPUtil == 0
     Push "Legacy Windows note: reconnect CK-Link after setup so Plug and Play can bind the matching staged package."
@@ -549,7 +556,11 @@ Function InstallCkLinkDrivers
   ${If} $CkLinkDriverFailures != 0
     MessageBox MB_ICONEXCLAMATION|MB_OK "CK-Link 调试驱动包未全部导入成功：成功 $CkLinkDriverSuccesses 项，失败 $CkLinkDriverFailures 项。$\r$\n$\r$\nWindows 7 请确认已安装 SP1 和 SHA-2 代码签名支持更新。详细信息：$CkLinkLogPath"
   ${Else}
-    DetailPrint "CK-Link driver packages staged successfully. Log: $CkLinkLogPath"
+    ${If} $CkLinkDriverDeferred != 0
+      DetailPrint "CK-Link driver packages imported; $CkLinkDriverDeferred device binding(s) were already current or deferred. Log: $CkLinkLogPath"
+    ${Else}
+      DetailPrint "CK-Link driver packages staged successfully. Log: $CkLinkLogPath"
+    ${EndIf}
   ${EndIf}
 FunctionEnd
 

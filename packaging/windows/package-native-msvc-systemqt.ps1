@@ -9,6 +9,8 @@ param(
     [string]$QtRuntimeOverrideDir = "",
     [string]$QtDeclarativeOverrideDir = "",
     [string]$QtMultimediaOverrideDir = "",
+    [string]$MsvcDebugRuntimeDir = "",
+    [string]$UcrtDebugRuntimeDir = "",
     [string]$OutputRoot = "D:\tmp\kdevelop-native-installer",
     [string]$InstallerName = "RRISE-Setup.exe",
     [switch]$SkipWindeployQt,
@@ -163,6 +165,33 @@ function Copy-QtRuntimeDlls([string]$QtBin, [string]$DestBin) {
     }
 }
 
+function Remove-StaleSystemIcuCopy([string]$PayloadBin) {
+    # Older staging/install trees may contain a copy of the Windows system
+    # ICU forwarder. windeployqt tries to update that file with --force and
+    # emits a misleading replacement warning. Remove only an exact duplicate
+    # so the deployment tool can copy the dependency into a clean destination.
+    $payloadIcu = Join-Path $PayloadBin "icuuc.dll"
+    $systemRoot = $env:SystemRoot
+    if ([string]::IsNullOrWhiteSpace($systemRoot)) {
+        $systemRoot = $env:WINDIR
+    }
+    if ([string]::IsNullOrWhiteSpace($systemRoot)) {
+        return
+    }
+
+    $systemIcu = Join-Path $systemRoot "System32\icuuc.dll"
+    if (-not (Test-Path -LiteralPath $payloadIcu) -or -not (Test-Path -LiteralPath $systemIcu)) {
+        return
+    }
+
+    $payloadHash = (Get-FileHash -LiteralPath $payloadIcu -Algorithm SHA256).Hash
+    $systemHash = (Get-FileHash -LiteralPath $systemIcu -Algorithm SHA256).Hash
+    if ($payloadHash -eq $systemHash) {
+        Remove-Item -LiteralPath $payloadIcu -Force
+        Write-Host "Removed stale system ICU copy before windeployqt."
+    }
+}
+
 function Copy-ReleaseDlls([string]$SourceBin, [string]$DestBin, [string]$Pattern = "*.dll") {
     # A trailing 'd' identifies a debug DLL. Do not ship it beside a release
     # executable: the debug/release CRT mismatch can surface as startup errors.
@@ -181,6 +210,22 @@ function Copy-ReleaseDlls([string]$SourceBin, [string]$DestBin, [string]$Pattern
 
         Copy-Item -LiteralPath $_.FullName -Destination (Join-Path $DestBin $_.Name) -Force
     }
+}
+
+function Copy-DebugMsvcRuntime([string]$MsvcDebugRuntimeDir, [string]$UcrtDebugRuntimeDir, [string]$DestBin) {
+    Require-Path $MsvcDebugRuntimeDir "MSVC debug runtime directory"
+    Require-Path $UcrtDebugRuntimeDir "UCRT debug runtime directory"
+    New-Item -ItemType Directory -Force -Path $DestBin | Out-Null
+
+    foreach ($dll in @("vcruntime140_1d.dll", "msvcp140d.dll", "vcruntime140d.dll")) {
+        $source = Join-Path $MsvcDebugRuntimeDir $dll
+        Require-Path $source "MSVC debug runtime $dll"
+        Copy-Item -LiteralPath $source -Destination (Join-Path $DestBin $dll) -Force
+    }
+
+    $ucrtSource = Join-Path $UcrtDebugRuntimeDir "ucrtbased.dll"
+    Require-Path $ucrtSource "UCRT debug runtime ucrtbased.dll"
+    Copy-Item -LiteralPath $ucrtSource -Destination (Join-Path $DestBin "ucrtbased.dll") -Force
 }
 
 function Copy-QtModuleOverride([string]$ModuleRoot, [string]$DestBin, [switch]$IncludeQml) {
@@ -250,10 +295,13 @@ function Write-RrisePackageInfo([string]$AppRoot, [string]$RepoRoot) {
         $gitCommit = ""
     }
 
-    $packageTime = Get-Date -Format "yyyy-MM-dd HH:mm:ss zzz"
-    $packageTimeUtc = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+    $packageDate = Get-Date
+    $packageVersion = $packageDate.ToString("yyyy.MM.dd")
+    $packageTime = $packageDate.ToString("yyyy-MM-dd HH:mm:ss zzz")
+    $packageTimeUtc = $packageDate.ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
     $content = @(
         "[Package]",
+        "Version=$packageVersion",
         "Time=$packageTime",
         "TimeUtc=$packageTimeUtc",
         "GitCommit=$gitCommit"
@@ -942,13 +990,17 @@ New-IcoFromSvg $logoSvg (Join-Path $appPics "rrise-logo.ico") $QtDir $artifactDi
 
 if (-not $SkipWindeployQt) {
     Write-Host "Deploying Qt runtime with windeployqt..."
+    Remove-StaleSystemIcuCopy (Join-Path $appPayload "bin")
     $windeployStdout = Join-Path $artifactDir "windeployqt.stdout.log"
     $windeployStderr = Join-Path $artifactDir "windeployqt.stderr.log"
     $windeployProcess = Start-Process -FilePath $windeployqt `
         -ArgumentList @(
             "--release",
             "--compiler-runtime",
-            "--force",
+            # Staging is recreated from the install tree for every package.
+            # The explicit runtime override steps below handle intentional
+            # replacements; forcing every dependency makes windeployqt try to
+            # replace the read-only system ICU forwarder repeatedly.
             "--ignore-library-errors",
             "--skip-plugin-types", "position,qmltooling,generic",
             "--add-plugin-types", "sqldrivers",
@@ -990,6 +1042,10 @@ if ($SkipSystemQtKf6Overrides) {
 }
 
 $payloadBin = Join-Path $appPayload "bin"
+if ($MsvcDebugRuntimeDir -or $UcrtDebugRuntimeDir) {
+    Write-Host "Copying requested MSVC/UCRT debug runtime DLLs..."
+    Copy-DebugMsvcRuntime $MsvcDebugRuntimeDir $UcrtDebugRuntimeDir $payloadBin
+}
 if ($QtRuntimeOverrideDir) {
     Write-Host "Applying Qt and MSVC runtime overrides from $QtRuntimeOverrideDir..."
     Copy-ReleaseDlls $QtRuntimeOverrideDir $payloadBin

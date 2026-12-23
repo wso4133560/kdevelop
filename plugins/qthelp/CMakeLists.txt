@@ -1,5 +1,7 @@
 add_definitions(-DTRANSLATION_DOMAIN=\"kdevqthelp\")
 
+find_package(Qt6WebEngineCore CONFIG REQUIRED)
+
 declare_qt_logging_category(kdevqthelp_LOG_SRCS
     TYPE PLUGIN
     IDENTIFIER QTHELP
@@ -35,6 +37,7 @@ target_link_libraries(kdevqthelp
     KF6::IconWidgets
     KF6::NewStuffWidgets
     Qt::Help
+    Qt::WebEngineCore
 )
 
 if(BUILD_TESTING)

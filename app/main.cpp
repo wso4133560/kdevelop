@@ -93,7 +93,7 @@ QString rriseBuildDate()
     return buildDate.isValid() ? buildDate.toString(QStringLiteral("yyyy.MM.dd")) : compilerDate;
 }
 
-QString readRrisePackageTime()
+QString readRrisePackageField(const QString& field)
 {
     const QDir appDir(QCoreApplication::applicationDirPath());
     const QStringList candidates{
@@ -107,13 +107,23 @@ QString readRrisePackageTime()
         }
 
         QSettings packageInfo(path, QSettings::IniFormat);
-        const QString packageTime = packageInfo.value(QStringLiteral("Package/Time")).toString().trimmed();
-        if (!packageTime.isEmpty()) {
-            return packageTime;
+        const QString value = packageInfo.value(QStringLiteral("Package/") + field).toString().trimmed();
+        if (!value.isEmpty()) {
+            return value;
         }
     }
 
     return {};
+}
+
+QString readRrisePackageTime()
+{
+    return readRrisePackageField(QStringLiteral("Time"));
+}
+
+QString readRrisePackageVersion()
+{
+    return readRrisePackageField(QStringLiteral("Version"));
 }
 
 QIcon loadRriseApplicationIcon()
@@ -436,7 +446,8 @@ int main( int argc, char *argv[] )
 
     KLocalizedString::setApplicationDomain(QByteArrayLiteral("kdevelop"));
     const QIcon rriseApplicationIcon = loadRriseApplicationIcon();
-    const QString buildDateVersion = rriseBuildDate();
+    const QString packageVersion = readRrisePackageVersion();
+    const QString buildDateVersion = packageVersion.isEmpty() ? rriseBuildDate() : packageVersion;
 
     KAboutData aboutData(QStringLiteral("kdevelop"), i18n("RRISE"),
                          buildDateVersion,
